@@ -1,7 +1,6 @@
-import { createClient } from '@supabase/supabase-js';
 import { ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { z } from 'zod';
-import { WORKSPACE_HEADER, type WorkspaceAccess } from '@/lib/workspaces/access';
+import { workspaceReadClient, type WorkspaceReadContext } from '../common/workspace-read-client';
 import { CANDIDATE_SORTS, type CandidateReadPage, type CandidateDetail } from '@/lib/repositories/candidate-read-contract';
 
 const boundedInt = (minimum: number, maximum: number) => z.string().regex(/^\d+$/).transform(Number)
@@ -20,7 +19,6 @@ export const candidateReadQuery = z.object({
 }).strict().refine(({ minScore, maxScore }) => minScore === undefined || maxScore === undefined || minScore <= maxScore);
 
 type ReadQuery = z.infer<typeof candidateReadQuery>;
-type ReadContext = { access: WorkspaceAccess; token: string };
 
 const nullableNumber = z.number().finite().nullable();
 const nullableText = z.string().nullable();
@@ -46,27 +44,16 @@ const DETAIL_COLUMNS =
 export class CandidateReadRepository {
   private readonly logger = new Logger(CandidateReadRepository.name);
 
-  private client({ access, token }: ReadContext) {
-    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-    const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-    if (!url || !key) throw new ServiceUnavailableException('Candidate reads are unavailable.');
-
-    return createClient(url, key, {
-      accessToken: async () => token,
-      global: { headers: { [WORKSPACE_HEADER]: access.workspaceId } },
-    });
-  }
-
   private fail(operation: string, code: string): never {
     if (code === '42501') throw new ForbiddenException('Candidate access is unavailable for this workspace.');
     this.logger.warn({ event: 'candidate_read_failed', operation, code: /^[A-Z0-9]{5,12}$/.test(code) ? code : 'unknown' });
     throw new ServiceUnavailableException('Candidate reads are temporarily unavailable.');
   }
 
-  async list(context: ReadContext, filters: ReadQuery): Promise<CandidateReadPage> {
+  async list(context: WorkspaceReadContext, filters: ReadQuery): Promise<CandidateReadPage> {
     const page = filters.page ?? 1;
     const limit = filters.limit ?? 20;
-    const { data, error } = await this.client(context).rpc('candidate_directory_v1', {
+    const { data, error } = await workspaceReadClient(context).rpc('candidate_directory_v1', {
       p_page: page, p_limit: limit,
       p_search: filters.search ?? null, p_status: filters.status ?? null, p_college: filters.college ?? null,
       p_min_score: filters.minScore ?? null, p_max_score: filters.maxScore ?? null,
@@ -80,8 +67,8 @@ export class CandidateReadRepository {
     return { candidates, total, page, limit, totalPages: Math.ceil(total / limit) };
   }
 
-  async detail(context: ReadContext, id: number): Promise<CandidateDetail | null> {
-    const { data, error } = await this.client(context).from('candidates')
+  async detail(context: WorkspaceReadContext, id: number): Promise<CandidateDetail | null> {
+    const { data, error } = await workspaceReadClient(context).from('candidates')
       .select(DETAIL_COLUMNS)
       .eq('workspace_id', context.access.workspaceId)
       .eq('id', id)
