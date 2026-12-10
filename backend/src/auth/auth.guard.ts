@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { WORKSPACE_HEADER, type WorkspaceAccess, workspacePermissionForRequest, type WorkspaceMembership } from '@/lib/workspaces/access';
+import { WORKSPACE_HEADER, type WorkspaceAccess, requiresWorkspaceMutationBearer, workspacePermissionForRequest, type WorkspaceMembership } from '@/lib/workspaces/access';
 import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 import { authorizeWorkspace, readSessionToken, readWorkspaceSelection } from '@/lib/workspaces/server-access';
 import { IS_PUBLIC_KEY } from '../common/decorators/public.decorator';
@@ -29,7 +29,8 @@ export class SupabaseAuthGuard implements CanActivate {
     if (verifiedRequests.has(request)) return true;
 
     const result = await authorizeWorkspace({
-      token: readSessionToken(request.get('authorization'), request.get('cookie')),
+      token: readSessionToken(request.get('authorization'), requiresWorkspaceMutationBearer(request.path, request.method)
+        ? undefined : request.get('cookie')),
       workspaceId: readWorkspaceSelection(request.get(WORKSPACE_HEADER), request.query?.choose === '1' ? null : request.get('cookie')),
       permission: workspacePermissionForRequest(request.path, request.method),
     });

@@ -18,7 +18,7 @@ describe('workspace transport boundary', () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
-    for (const path of ['/api/candidates', '/api/candidates/1/parse-resume', '/api/v1/ai/evaluate', '/api/auth/google/callback']) {
+    for (const path of ['/api/candidates', '/api/candidates/1/parse-resume', '/api/v1/ai/evaluate', '/api/auth/google/callback', '/api/v1/recruitment-writes/jobs', '/api/v1/async-jobs/dataset-import', '/api/v1/sensitive-reads/datasets']) {
       const response = await proxy(new NextRequest('http://localhost' + path, { headers: auth }));
       expect(response.status).toBe(503);
     }

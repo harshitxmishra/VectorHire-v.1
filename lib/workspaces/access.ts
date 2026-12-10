@@ -31,8 +31,17 @@ export function isWorkspaceId(value: string): boolean {
   return /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
 }
 
+function workspaceRoute(path: string): string {
+  return path.toLowerCase().replace(/^\/api(?:\/v1)?(?=\/|$)/, '').replace(/\/$/, '');
+}
+
+export function requiresWorkspaceMutationBearer(path: string, method: string): boolean {
+  return !['GET', 'HEAD', 'OPTIONS'].includes(method)
+    && /^\/(?:recruitment-writes|sensitive-reads|async-jobs)(?:\/|$)/.test(workspaceRoute(path));
+}
+
 export function workspacePermissionForRequest(path: string, method: string): WorkspacePermission {
-  const route = path.replace(/^\/api(?:\/v1)?(?=\/|$)/, '').replace(/\/$/, '');
+  const route = workspaceRoute(path);
   if (method === 'DELETE' || route.startsWith('/auth/google')
     || ['/datasets/import', '/candidates/import', '/candidates/import-test-results'].includes(route)) {
     return 'recruitment:admin';
