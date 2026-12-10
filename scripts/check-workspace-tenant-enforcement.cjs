@@ -143,7 +143,11 @@ async function main() {
     await db.exec('drop view public.fixture_visible_candidate_view; grant service_role to authenticated;');
     await assert.rejects(db.exec(sql), /RLS-bypassing role/);
     await db.exec('rollback');
-    await db.exec('revoke service_role from authenticated');
+    await db.exec('revoke service_role from authenticated; alter table storage.buckets disable row level security;');
+    await assert.rejects(db.exec(sql), /catalogs must both enforce RLS/);
+    await db.exec('rollback');
+    assert.equal((await db.query("select public from storage.buckets where id='documents'")).rows[0].public, true);
+    await db.exec('alter table storage.buckets enable row level security');
     const before = (await db.query('select id, workspace_id from public.candidates order by id')).rows;
     await db.exec(sql);
     await db.exec(sql);

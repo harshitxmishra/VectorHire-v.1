@@ -186,7 +186,13 @@ begin
     raise exception 'An exposed dependent view requires explicit tenant review';
   end if;
 
-  if to_regclass('storage.objects') is not null and to_regclass('storage.buckets') is not null then
+  if to_regclass('storage.objects') is not null or to_regclass('storage.buckets') is not null then
+    if (
+      select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'storage' and c.relname in ('objects', 'buckets') and c.relrowsecurity
+    ) <> 2 then
+      raise exception 'The storage bucket and object catalogs must both enforce RLS';
+    end if;
     execute $policy$update storage.buckets set public = false where id = 'documents' and public$policy$;
     execute 'drop policy if exists t1c_documents_bucket_hold on storage.buckets';
     execute $policy$create policy t1c_documents_bucket_hold on storage.buckets as restrictive
