@@ -8,9 +8,10 @@ import type { InterviewRepository } from '@/lib/repositories/interview-repositor
 import type { CandidateRepository } from '@/lib/repositories/candidate-repository';
 import { createCalendarEvent } from '@/lib/services/calendar-service';
 
-const fixtures = vi.hoisted(() => ({ from: vi.fn(), timeline: vi.fn() }));
+const fixtures = vi.hoisted(() => ({ from: vi.fn(), timeline: vi.fn(), rpc: vi.fn() }));
 vi.mock('@/lib/supabase/client', () => ({ supabase: { from: fixtures.from } }));
 vi.mock('@/lib/services/timeline-service', () => ({ logTimelineEvent: fixtures.timeline }));
+vi.mock('@/lib/supabase/local-private-client', () => ({ localPrivateClient: () => ({ client: { rpc: fixtures.rpc } }) }));
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv('OFFER_SIGNING_SECRET', 'synthetic-test-secret');
@@ -33,11 +34,18 @@ it('rejects invalid tokens without accessing the database and hides missing offe
   await expect(getOfferByToken('not-a-token')).rejects.toThrow();
   expect(fixtures.from).not.toHaveBeenCalled();
   const token = generateOfferToken(7, 12);
-  const query = offerQuery({ data: null, error: { message: 'missing' } });
+  vi.stubEnv('NODE_ENV', 'development');
+  vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
+  vi.stubEnv('SUPABASE_URL', '');
+  fixtures.rpc.mockResolvedValue({ data: null, error: { code: 'P0002' } });
   const res = await offerDocument(new Request('http://localhost'), { params: Promise.resolve({ token }) });
   expect(res.status).toBe(404);
-  expect(await res.json()).toEqual({ error: 'Offer letter not found' });
-  expect(query.update).not.toHaveBeenCalled();
+  expect(await res.json()).toEqual({ error: 'Offer not available.' });
+  expect(fixtures.from).not.toHaveBeenCalled();
+  expect(fixtures.rpc).toHaveBeenCalledWith('t2c_read_offer_capability_v1', {
+    p_candidate: 7, p_offer: 12, p_digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+  });
 });
 
 it('blocks issuance and dispatch without persisting or contacting external systems', async () => {

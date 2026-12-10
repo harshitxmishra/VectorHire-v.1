@@ -91,6 +91,7 @@ export function renderOfferDocumentHtml(offer: {
   currency: string;
   startDate: string;
   expirationDate: string;
+  canRespond?: boolean;
 }): string {
   const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character);
@@ -132,7 +133,9 @@ export function renderOfferDocumentHtml(offer: {
     <p>See the separately agreed employment terms for any additional details.</p>
   </div>
 
-  <p>To accept this offer, please submit your electronic acceptance via your private VectorHire offer portal prior to the expiration date noted above.</p>
+  <p>${offer.canRespond === false
+    ? 'Please contact the hiring team to respond to this offer.'
+    : 'To accept this offer, please submit your electronic acceptance via your private VectorHire offer portal prior to the expiration date noted above.'}</p>
 
   <div class="footer">
     <p>Sincerely,</p>

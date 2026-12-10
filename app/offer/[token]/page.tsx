@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import {
   makeStyles,
@@ -9,14 +9,8 @@ import {
   Button,
   Badge,
   Spinner,
+  Field,
   Textarea,
-  Dialog,
-  DialogTrigger,
-  DialogSurface,
-  DialogTitle,
-  DialogBody,
-  DialogActions,
-  DialogContent,
 } from '@fluentui/react-components';
 import {
   CheckmarkCircle24Filled,
@@ -27,7 +21,7 @@ import {
   Money20Regular,
   Clock20Regular,
 } from '@fluentui/react-icons';
-import { OfferLetter } from '@/lib/types';
+import type { OfferCapabilityDetails } from '@/lib/repositories/sensitive-read-contract';
 
 const useStyles = makeStyles({
   container: {
@@ -88,14 +82,6 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     ...shorthands.border('1px', 'solid', tokens.colorNeutralStroke3),
   },
-  actions: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-    gap: tokens.spacingHorizontalM,
-    marginTop: tokens.spacingVerticalL,
-    paddingTop: tokens.spacingVerticalL,
-    borderTop: `1px solid ${tokens.colorNeutralStroke2}`,
-  },
   statusBanner: {
     padding: tokens.spacingVerticalL,
     borderRadius: tokens.borderRadiusMedium,
@@ -111,65 +97,94 @@ export default function CandidateOfferPortalPage() {
   const params = useParams();
   const token = params?.token as string;
 
-  const [loading, setLoading] = useState(true);
-  const [offer, setOffer] = useState<OfferLetter | null>(null);
-  const [downloadUrl, setDownloadUrl] = useState<string>('');
-  const [isExpired, setIsExpired] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const [declineOpen, setDeclineOpen] = useState(false);
-  const [declineReason, setDeclineReason] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [state, setState] = useState<{ token: string; offer?: OfferCapabilityDetails; error?: string }>();
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [responseDraft, setResponseDraft] = useState<{ token: string; action: 'accept' | 'decline' }>();
+  const [responseError, setResponseError] = useState<{ token: string; message: string; unknown: boolean }>();
+  const [reason, setReason] = useState('');
+  const [responding, setResponding] = useState(false);
+  const responseLock = useRef(false);
+  const draft = responseDraft?.token === token ? responseDraft : undefined;
+  const failure = responseError?.token === token ? responseError : undefined;
+  const current = state?.token === token ? state : undefined;
+  const offer = current?.offer;
+  const error = current?.error;
+  const loading = !current;
 
   useEffect(() => {
     if (!token) return;
-
-    fetch(`/api/offers/${token}`)
-      .then((res) => {
-        if (!res.ok) throw new Error('Offer not found or invalid link');
-        return res.json();
-      })
-      .then((data) => {
-        setOffer(data.offer);
-        setDownloadUrl(data.downloadUrl);
-        setIsExpired(data.isExpired);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError(err.message);
-        setLoading(false);
-      });
+    const abort = new AbortController();
+    fetch('/api/offer-access', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: abort.signal,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('The offer link is unavailable.');
+      const offer: OfferCapabilityDetails = await response.json();
+      if (!abort.signal.aborted) setState({ token, offer });
+    }).catch(() => {
+      if (!abort.signal.aborted) setState({ token, error: 'The offer link is unavailable.' });
+    });
+    return () => abort.abort();
   }, [token]);
 
-  const handleResponse = async (action: 'accept' | 'decline') => {
-    setSubmitting(true);
+  async function downloadOffer() {
+    setDownloading(true);
+    setDownloadError(null);
     try {
-      const res = await fetch(`/api/offers/${token}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, reason: declineReason }),
+      const response = await fetch('/api/offer-access?document=1', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+        credentials: 'omit',
       });
-
-      if (!res.ok) {
-        const body = await res.json();
-        throw new Error(body.error || 'Failed to submit response');
+      if (!response.ok || !response.headers.get('Content-Type')?.includes('text/html')) {
+        throw new Error('Offer document unavailable.');
       }
-
-      const updated = await res.json();
-      if (updated.status !== (action === 'accept' ? 'accepted' : 'declined')) {
-        throw new Error('Offer response could not be confirmed. Reload to check its current status.');
-      }
-      if (updated.status !== (action === 'accept' ? 'accepted' : 'declined')) {
-        throw new Error('Offer response could not be confirmed. Reload before retrying.');
-      }
-      setOffer((prev) => (prev ? { ...prev, status: updated.status } : null));
-      setDeclineOpen(false);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : 'Error processing request');
+      const url = URL.createObjectURL(new Blob([await response.blob()], { type: 'application/octet-stream' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'offer-letter.html';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setDownloadError('Offer document is unavailable.');
     } finally {
-      setSubmitting(false);
+      setDownloading(false);
     }
-  };
+  }
+
+  async function submitOfferResponse() {
+    if (!draft || responseLock.current) return;
+    responseLock.current = true;
+    setResponding(true);
+    const expected = draft.action === 'accept' ? 'accepted' : 'declined';
+    try {
+      const response = await fetch('/api/offer-access', {
+        method: 'POST',
+        credentials: 'omit',
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: draft.action, reason: draft.action === 'decline' ? reason : undefined }),
+      });
+      if (!response.ok && response.status < 500 && !failure?.unknown) {
+        setResponseError({ token, unknown: false, message: 'The response was rejected. Reload the offer for its current status.' });
+        setResponseDraft(undefined);
+        return;
+      }
+      if (!response.ok || (await response.json()).status !== expected) throw new Error('Offer response unconfirmed');
+      setState((previous) => previous?.token === token && previous.offer
+        ? { token, offer: { ...previous.offer, status: expected } } : previous);
+      setResponseDraft(undefined);
+      setResponseError(undefined);
+    } catch {
+      setResponseError({ token, unknown: true, message: 'Confirmation is unavailable. Retry the same response or reload the offer.' });
+    } finally {
+      responseLock.current = false;
+      setResponding(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -190,10 +205,6 @@ export default function CandidateOfferPortalPage() {
       </div>
     );
   }
-
-  const candidateName =
-    (Array.isArray(offer.candidates) ? offer.candidates[0]?.full_name : offer.candidates?.full_name) ||
-    'Candidate';
 
   return (
     <div className={styles.container}>
@@ -216,14 +227,9 @@ export default function CandidateOfferPortalPage() {
                 Decline Recorded
               </Badge>
             )}
-            {offer.status === 'sent' && !isExpired && (
+            {offer.status === 'sent' && (
               <Badge appearance="filled" color="brand" size="large">
-                Action Required
-              </Badge>
-            )}
-            {isExpired && offer.status === 'sent' && (
-              <Badge appearance="filled" color="warning" size="large">
-                Expired
+                Offer recorded
               </Badge>
             )}
           </div>
@@ -231,10 +237,10 @@ export default function CandidateOfferPortalPage() {
 
         <div className={styles.body}>
           <div>
-            <h1 className={styles.title}>Offer for {candidateName}</h1>
+            <h1 className={styles.title}>Offer for {offer.candidateName}</h1>
             <p style={{ color: tokens.colorNeutralForeground3, marginTop: 4 }}>
               Congratulations! VectorHire is pleased to offer you the position of{' '}
-              <strong>{offer.role_title}</strong>.
+              <strong>{offer.roleTitle}</strong>.
             </p>
           </div>
 
@@ -263,7 +269,7 @@ export default function CandidateOfferPortalPage() {
               <Briefcase20Regular style={{ color: tokens.colorBrandForeground1 }} />
               <div>
                 <div style={{ fontSize: 12, color: tokens.colorNeutralForeground4 }}>Role</div>
-                <div style={{ fontWeight: 600 }}>{offer.role_title}</div>
+                <div style={{ fontWeight: 600 }}>{offer.roleTitle}</div>
               </div>
             </div>
 
@@ -272,7 +278,7 @@ export default function CandidateOfferPortalPage() {
               <div>
                 <div style={{ fontSize: 12, color: tokens.colorNeutralForeground4 }}>Annual Compensation</div>
                 <div style={{ fontWeight: 700, color: tokens.colorPaletteGreenForeground1 }}>
-                  {offer.currency} {Number(offer.annual_salary).toLocaleString()}
+                  {offer.currency} {Number(offer.annualSalary).toLocaleString()}
                 </div>
               </div>
             </div>
@@ -282,7 +288,7 @@ export default function CandidateOfferPortalPage() {
               <div>
                 <div style={{ fontSize: 12, color: tokens.colorNeutralForeground4 }}>Start Date</div>
                 <div style={{ fontWeight: 600 }}>
-                  {new Date(offer.start_date).toLocaleDateString()}
+                  {new Date(offer.startDate).toLocaleDateString()}
                 </div>
               </div>
             </div>
@@ -292,74 +298,37 @@ export default function CandidateOfferPortalPage() {
               <div>
                 <div style={{ fontSize: 12, color: tokens.colorNeutralForeground4 }}>Offer Expiration</div>
                 <div style={{ fontWeight: 600 }}>
-                  {new Date(offer.expiration_date).toLocaleDateString()}
+                  {new Date(offer.expirationDate).toLocaleDateString()}
                 </div>
               </div>
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: tokens.spacingHorizontalM }}>
-            <Button
-              as="a"
-              href={downloadUrl || `/api/offers/${token}/pdf`}
-              target="_blank"
-              icon={<ArrowDownload24Regular />}
-              appearance="secondary"
-            >
-              View offer letter (HTML)
+          <div>
+            <Button onClick={downloadOffer} disabled={downloading} icon={<ArrowDownload24Regular />}>
+              {downloading ? 'Downloading…' : 'Download offer letter'}
             </Button>
+            {downloadError && <p role="alert">{downloadError}</p>}
+            {offer.status === 'sent' && <div>
+              {!draft && <div>
+                <Button onClick={() => setResponseDraft({ token, action: 'accept' })}>Accept offer</Button>{' '}
+                <Button onClick={() => setResponseDraft({ token, action: 'decline' })}>Decline offer</Button>
+              </div>}
+              {draft && <>
+                {draft.action === 'decline' && <Field label="Reason for declining (optional)">
+                  <Textarea value={reason} maxLength={1000} disabled={responding || failure?.unknown}
+                    onChange={(_, data) => setReason(data.value)} />
+                </Field>}
+                <Button appearance="primary" disabled={responding} onClick={submitOfferResponse}>
+                  {responding ? 'Checking response…' : failure?.unknown ? 'Retry same response' : `Confirm ${draft.action === 'accept' ? 'acceptance' : 'decline'}`}
+                </Button>{' '}
+                <Button disabled={responding || failure?.unknown} onClick={() => setResponseDraft(undefined)}>Cancel</Button>
+              </>}
+              {failure && <p role="alert">{failure.message}</p>}
+            </div>}
           </div>
-
-          {offer.status === 'sent' && !isExpired && (
-            <div className={styles.actions}>
-              <Button
-                appearance="subtle"
-                onClick={() => setDeclineOpen(true)}
-                disabled={submitting}
-              >
-                Decline Offer
-              </Button>
-              <Button
-                appearance="primary"
-                onClick={() => handleResponse('accept')}
-                disabled={submitting}
-              >
-                {submitting ? 'Accepting...' : 'Accept Offer'}
-              </Button>
-            </div>
-          )}
         </div>
       </div>
-
-      <Dialog open={declineOpen} onOpenChange={(_, data) => setDeclineOpen(data.open)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>Decline Offer</DialogTitle>
-            <DialogContent>
-              <p>Are you sure you want to decline this offer? Please let us know the reason (optional):</p>
-              <Textarea
-                value={declineReason}
-                onChange={(_, d) => setDeclineReason(d.value)}
-                placeholder="Reason for declining..."
-                style={{ width: '100%', marginTop: 8 }}
-              />
-            </DialogContent>
-            <DialogActions>
-              <DialogTrigger disableButtonEnhancement>
-                <Button appearance="secondary">Cancel</Button>
-              </DialogTrigger>
-              <Button
-                appearance="primary"
-                style={{ backgroundColor: '#dc2626', color: '#fff' }}
-                onClick={() => handleResponse('decline')}
-                disabled={submitting}
-              >
-                Confirm Decline
-              </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
     </div>
   );
 }
