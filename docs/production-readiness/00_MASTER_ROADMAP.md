@@ -30,6 +30,12 @@ Recommended first milestone is C1, an approved operational change to restrict bo
 
 Complexity · C1 is small in code and urgent in operations. I is medium, R is medium, T1–T4 are large in aggregate, E is large, U is medium to large, P is medium, and A1 is small with marketplace dependency. Resolve host and Redis ownership, recoverable backup window, spend ceiling and region, candidate record ownership, supported pilot actions, and Agensi runtime permissions before their respective release gates.
 
+## Future product opportunities
+
+Apply the [evidence-related checkpoint boundaries](11_IMPLEMENTATION_MILESTONES.md#foundations-for-future-evidence-work) within the existing T1–T4 slices. Phase E owns multi-source candidate retrieval, hybrid search, provenance, versioned rubrics and repository-grounded evaluation. Phase U owns the recruiter experience for natural-language search, evidence comparison and interview preparation once the relevant APIs and evidence pass their gates. Candidate-facing workflows, technical assessments and ATS integrations are prioritized against design-partner demand, commercial scope and verified authorization and delivery controls.
+
+The [product backlog](05_PRODUCT_AND_FRONTEND_STRATEGY.md#product-backlog) records the Scrini-inspired opportunities and their prerequisites. T1b remains locally verified, pending review. Future capabilities add no T1b acceptance requirements.
+
 ## Tracking protocol
 
 Use the phase IDs above in work items and PRs. Update this table at each gate with an owner, state, blocker, and evidence tied to commit, deployment, migration, or package digest. Evidence must specify environment, test fixtures, date, and result. Review regressions and rollback evidence before promoting. Retain failed gate results and record the remediation that closed them. A phase may complete while a distinct release remains blocked. Release approvals are per surface and require explicit authorization.

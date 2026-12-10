@@ -16,3 +16,19 @@
 Normalize existing fetchWithAuth callers on one typed client, query keys that include workspace, cancellation and cache invalidation, and identical error shape at the gateway. Use server rendering for stable public content and measured client fetching for workspace views. Avoid eager WebGL, repeated session refreshes and full datasets in the dashboard. Defer visual redesign rollout until there is a baseline and verified usability benefit.
 
 Use the [feature preservation matrix](12_FEATURE_PRESERVATION.md) as the UI cutover checklist. Preserve links and supported flows through each slice. Label campaigns and unsupported settings as previews until durable functionality is verified. See [commercial scope](13_COMMERCIAL_RELEASE_SCOPE.md) for initial onboarding and administration.
+
+## Product backlog
+
+Scrini publicly presents evidence and criterion-level scoring for shortlists, role-specific assessments, and ATS connectivity. For VectorHire, these suggest a focused opportunity in traceable technical evidence review, from search and comparison to interview preparation. Use the public descriptions as product signals. [Scrini ranking](https://scrini.ai/capabilities/candidate-ranking), [role assessments](https://scrini.ai/capabilities/role-assessments), [ATS integrations](https://scrini.ai/capabilities/ats-integrations)
+
+| Opportunity | Placement | Prerequisite and intended outcome |
+|---|---|---|
+| Multi-source candidate RAG and hybrid lexical/semantic retrieval | Phase E | Start with authorized resumes and permitted repository evidence. Scope retrieval before scoring or ranking, bind hits to exact source versions, and test lexical, semantic, and hybrid retrieval on the same synthetic corpus. |
+| Immutable evidence, citations and job-specific rubrics | Phase E | Bind each assessment version to the workspace, job rubric version, and evidence snapshot. Cite the precise document page or section, or repository commit, path and line range. Treat missing or revoked evidence explicitly. Keep existing recruiter approvals separate. |
+| Embedding and index lifecycle | Phase E | Treat indexes and embeddings as rebuildable derivatives. Bind them to the authorized source revision and indexing version. Test stale or revoked evidence suppression, rebuilds, and approved deletion propagation. |
+| Natural-language talent search and evidence-backed candidate comparison | Phase U | Build on Phase E and scoped T2 read APIs. Show evidence, source age and gaps under a consistent rubric version. Explain inconclusive comparisons and retain recruiter control of consequential decisions. |
+| Repository-grounded interview intelligence | Phase E, then Phase U | Validate code citations and the context behind suggested interview questions in Phase E. Surface the grounded brief in the Phase U interview workflow after evidence and authorization checks pass. |
+| Candidate-facing workflows and technical assessments | Commercial backlog | Prioritize with a design partner. Require candidate-specific access, appropriate data lifecycle controls, assessment versioning and reliable authorized outcomes before release. |
+| ATS integrations | Commercial backlog | Select a connector from verified pilot demand. Start with a bounded read-only import where useful. Require tenant-specific credentials, source provenance and deduplication. Gate writeback on T3/T4 authorization and reconciliation. |
+
+Review expansion against the [commercial scope](13_COMMERCIAL_RELEASE_SCOPE.md). The backlog is an input to the existing phase gates and leaves current milestone scope intact.

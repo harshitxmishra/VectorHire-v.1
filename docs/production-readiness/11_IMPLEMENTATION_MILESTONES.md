@@ -60,6 +60,19 @@ Gate each cutover on a positive parity fixture, tenant/permission denial, an ide
 
 
 
+### Foundations for future evidence work
+
+Use these boundaries when reviewing the existing T1–T4 slices. Apply them to the resources and workflows that each slice already migrates.
+
+| Phase | Foundation within the approved scope | Future work |
+|---|---|---|
+| T1 · Ownership and isolation | Verify workspace ownership for current candidate, job and source-bearing records, including existing attachment and storage references. Keep ambiguous legacy records quarantined. Verify cross-workspace denial through joins, signed access and scoped repositories as T1c and its read slices land. | Phase E owns the evidence, citation and retrieval data model. T1b retains its reviewed-assignment scope. |
+| T2 · Scoped reads | Keep bounded candidate and job read contracts with resolved workspace context and stable identifiers. Carry existing source and version references where verified and available. Apply authorization before retrieving or aggregating records, including counts and previews. | Phase E defines a retrieval interface once authorized source inputs and citation outputs are concrete. Phase U consumes those endpoints for recruiter search and comparison. |
+| T3 · Scoped writes | Preserve actor, job or candidate scope, and existing source revision or digest when a migrated write has one. Keep approval and reviewer records distinct from evolving candidate data so future evaluation versions can reference the original decision. | Phase E owns immutable evidence and evaluation versions, including versioned job rubrics. Plan for retention and approved deletion of candidate data and its derived copies. |
+| T4 · Reliable async work | For migrated jobs, retain workspace, operation identity and authorized input references. Recheck access at execution and result read. Verify bounded retries, deduplication, partial and failed outcomes, and invalidation or cleanup for current artifacts. | Phase E adds multi-source ingestion and embedding, lexical and semantic index lifecycle. It defines safe rebuild, invalidation and deletion across derived artifacts using the T4 execution contract. |
+
+Keep ownership in the existing modules. Expose scoped contracts at actual call sites so retrieval or ingestion can later be extracted behind those contracts if measured load, reliability or credential isolation justifies it. Use the existing modular-monolith, engineering and controlled publication practices throughout.
+
 ## E · Evidence-grounded intelligence · Large
 
 **Depends on** · Fixtures can start immediately. Production wiring requires I, T1 and scoped evaluation jobs from T4a/b. **Scope** · AI client, repo interrogator, committee, resume extraction, matching, worker and cache migrations.
