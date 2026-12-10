@@ -26,7 +26,7 @@ export interface RepositoryEvidenceSource extends SourceObservation {
   repository: string;
   commitSha: string;
   visibility: 'public';
-  collectionStatus: 'complete' | 'partial';
+  collectionStatus: 'complete';
   path: string;
   firstLine?: number;
 }
@@ -79,7 +79,7 @@ function localReference(value: unknown): string {
 
 function repositoryProvenance(source: Record<string, unknown>) {
   const { owner, repository, commitSha, path, visibility, collectionStatus, firstLine = 1 } = source;
-  if (visibility !== 'public' || (collectionStatus !== 'complete' && collectionStatus !== 'partial')
+  if (visibility !== 'public' || collectionStatus !== 'complete'
     || typeof owner !== 'string' || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(owner)
     || typeof repository !== 'string' || !/^[A-Za-z0-9_.-]{1,100}$/.test(repository)
     || repository === '.' || repository === '..' || repository.toLowerCase().endsWith('.git')
