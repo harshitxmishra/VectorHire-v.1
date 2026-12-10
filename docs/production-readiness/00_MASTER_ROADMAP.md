@@ -6,10 +6,10 @@
 
 | Phase | Owner function | Depends on | Completion evidence | State |
 |---|---|---|---|---|
-| C · Contain and scope | Security + operator | Production authorization per action | Vercel All Deployments and database revocations verified. Bypass, direct origin, workers/schedulers and external storage checks remain open. Production schema freeze pending default privilege review. | [C1 PARTIAL](15_C1_CONTAINMENT_RUNBOOK.md#approval-b-execution) |
+| C · Contain and scope | Security + operator | Production authorization per action | Vercel All Deployments and database revocations verified. Bypass, direct origin, workers/schedulers and external storage checks remain open. Production schema freeze pending default privilege review. | C1 PARTIAL. Evidence retained in the private containment record. |
 | R · Restore and prove delivery | Release + platform | Inventory can start immediately, production promotion follows C | Artifact provenance, synthetic job, rollback drill | Planned |
 | I · Stop unsupported AI and delivery claims | AI + backend | Local work independent, production promotion requires C and explicit approval | Failure fixtures, affected historical output blocked from active review | [I1](17_I1_LOCAL_ACCEPTANCE.md), [I2](18_I2_LOCAL_ACCEPTANCE.md) and [I3](19_I3_LOCAL_ACCEPTANCE.md) local changes. LOCAL PASS accepted. [Integrated local verification](20_I4_PHASE_I_LOCAL_ACCEPTANCE.md). Staging verification and production promotion remain open. |
-| T1 · Establish workspace identity | Backend + security | Begin locally alongside R, production after C | Membership, roles and verified ownership backfill | T1a LOCAL PASS, pending review. [Verification and release boundaries](21_T1A_ENGINEERING_AND_PUBLICATION.md). T1b and T1c remain open. |
+| T1 · Establish workspace identity | Backend + security | Begin locally alongside R, production after C | Membership, roles and verified ownership backfill | T1a local verification accepted. T1b locally verified, pending review. [Ownership evidence](22_T1B_LOCAL_ACCEPTANCE.md). T1c remains open. |
 | T2 · Migrate read surfaces | Backend + frontend | T1 | Per-resource read parity, tenant denial and bounded projections | Planned |
 | T3 · Migrate workflow writes | Backend + product | T1 and corresponding T2 slice | Transactional state and audit, per-operation permissions | Planned |
 | T4 · Secure async jobs and external effects | Backend + platform | T1 and corresponding T3 slice | Owned jobs, retries and delivery reconciliation | Planned |

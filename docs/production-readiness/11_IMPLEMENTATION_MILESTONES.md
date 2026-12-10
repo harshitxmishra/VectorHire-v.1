@@ -43,7 +43,7 @@ Design locally alongside R. Production changes follow C and explicit approval. A
 | Milestone | Independent scope and acceptance | Dependency and rollback |
 |---|---|---|
 | T1a · Identity | Server-owned membership and audit through both transports. Verify missing/expired session, suspension, workspace selection and changed roles. [T1a evidence](21_T1A_ENGINEERING_AND_PUBLICATION.md). | C for production. Keep nonconforming surfaces blocked. |
-| T1b · Ownership | Add nullable tenant keys and backfill verified ownership per family. Record before/after counts and quarantine ambiguous rows. | T1a. Additive migration, stop or resume backfill without reassigning ambiguous data. |
+| T1b · Ownership | Local migration adds nullable workspace keys and a reviewed assignment path. Require independent evidence and the reviewed row fingerprint, record aggregate counts, and quarantine ambiguity. [T1b evidence](22_T1B_LOCAL_ACCEPTANCE.md). | T1a. Additive migration, stop or resume backfill without reassigning ambiguous data. |
 | T1c · Enforce relationships | Validate tenant-qualified keys, indexes, grants, functions, views, RLS and storage. Verify query plans and true staging roles. | T1b per family. Prefer forward fix and retain containment. |
 | T2a · Candidate reads | Nest paginated list and detail, stable fields/filters and two-tenant denial. | Candidate T1c. Keep authenticated compatibility adapter. |
 | T2b · Domain reads | One review each for jobs, timeline, matches and interviews. Assert DTO parity then verify dashboard and analytics counts. | Related T1c. Roll back route per slice only to secured adapter. |

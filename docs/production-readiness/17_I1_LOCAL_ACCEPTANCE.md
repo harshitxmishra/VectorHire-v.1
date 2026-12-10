@@ -21,4 +21,4 @@ Existing stored scores, prior prospects, and old queue result payloads remain on
 
 **Rollback** · Disable affected GitHub collection, scoring and sourcing entry points if a rollout regresses. Keep the production perimeter and DB restrictions. Preserve historical evidence and quarantine unsafe cached results. Use manual review while repairing the collection path. Do not restore synthetic production fallback as rollback.
 
-[Master roadmap](00_MASTER_ROADMAP.md) · [C1 operator checklist](16_C1_OPERATOR_CHECKLIST.md)
+[Master roadmap](00_MASTER_ROADMAP.md) · Private C1 operator checklist
