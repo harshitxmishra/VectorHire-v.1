@@ -75,7 +75,7 @@ async function bootstrap() {
       'Content-Type',
       'Authorization',
       'x-confirm-destructive',
-      'x-demo-user',
+      'x-workspace-id',
       'x-correlation-id',
     ],
     exposedHeaders: ['x-correlation-id'],

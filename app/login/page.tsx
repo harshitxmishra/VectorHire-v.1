@@ -40,18 +40,15 @@ const useStyles = makeStyles({
     alignItems: 'center',
     justifyContent: 'center',
     padding: tokens.spacingHorizontalL,
-    backgroundColor: tokens.colorNeutralBackground3,
-    backgroundImage: `
-      radial-gradient(circle at 20% 15%, ${tokens.colorBrandBackground2}, transparent 40%),
-      radial-gradient(circle at 80% 85%, ${tokens.colorBrandBackground2}, transparent 45%)
-    `,
+    backgroundColor: 'var(--bg-color)',
+    color: 'var(--text-color)',
   },
   card: {
     width: '100%',
     maxWidth: '440px',
-    backgroundColor: tokens.colorNeutralBackground1,
-    borderRadius: tokens.borderRadiusXLarge,
-    ...shorthands.border('1px', 'solid', tokens.colorNeutralStroke1),
+    backgroundColor: 'var(--card-bg)',
+    borderRadius: '12px',
+    ...shorthands.border('1px', 'solid', 'var(--border-color)'),
     boxShadow: tokens.shadow64,
     paddingTop: tokens.spacingVerticalXXL,
     paddingBottom: tokens.spacingVerticalXXL,
@@ -137,7 +134,7 @@ function getSafeRedirect(redirectParam: string | null): string {
 
 function LoginFormContent() {
   const styles = useStyles();
-  const { user, loading: authLoading, signInWithPassword, signUpWithPassword, signInWithDemo } = useAuth();
+  const { user, loading: authLoading, signInWithPassword, signUpWithPassword } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectTarget = getSafeRedirect(searchParams.get('redirect'));
@@ -214,25 +211,6 @@ function LoginFormContent() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDemoAccess = async () => {
-    setError(null);
-    setInfoMessage(null);
-    setLoading(true);
-
-    try {
-      const res = await signInWithDemo();
-      if (res.error) {
-        setError(res.error);
-      } else {
-        router.replace(redirectTarget);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo sign in failed.');
     } finally {
       setLoading(false);
     }
@@ -360,9 +338,9 @@ function LoginFormContent() {
         className={styles.demoButton}
         icon={<Bot24Regular />}
         disabled={loading}
-        onClick={handleDemoAccess}
+        onClick={() => router.push('/preview')}
       >
-        Continue with Demo Account (1-Click)
+        Open synthetic demo
       </Button>
 
       <Link href="/preview" className={styles.previewLinkButton}>
@@ -371,7 +349,7 @@ function LoginFormContent() {
       </Link>
 
       <Caption1 className={styles.footerText}>
-        Enterprise candidate pipelines protected with vector embeddings and end-to-end security.
+        Sign in with your recruiter account to select a workspace.
       </Caption1>
     </div>
   );
