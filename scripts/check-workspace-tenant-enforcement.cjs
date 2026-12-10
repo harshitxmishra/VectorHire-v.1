@@ -228,7 +228,7 @@ async function main() {
     });
 
 
-    if (process.argv.includes('--candidate-reads')) {
+    if (process.argv.includes('--candidate-reads') || process.argv.includes('--domain-reads')) {
       const candidateSql = migration(files.find((name) => name.endsWith('_candidate_read_projection.sql')));
       const evaluation = {
         evaluationVersion: 2, score: 92, calibrated_score: 92, verdict: 'STRONG_HIRE',
@@ -326,6 +326,138 @@ async function main() {
       await db.query("update public.workspace_memberships set status='suspended' where user_id=$1", [userA]);
       await role('authenticated', userA, workspaceA, async () => await assert.rejects(list('Screen Fixture', 1, 20), { code: '42501' }));
       console.log('Candidate read SQL passed: 1,200 assigned synthetic records, 600 eligible scores, exact counts and workspace denial.');
+    }
+
+    if (process.argv.includes('--domain-reads')) {
+      const domainSql = migration(files.find((name) => name.endsWith('_workspace_domain_reads.sql')));
+      await db.query("update public.workspace_memberships set status='active' where user_id=$1", [userA]);
+      await db.exec(domainSql);
+      await db.exec(domainSql);
+      await db.exec("update public.candidates set status='Hired', cgpa=8 where id=1;" +
+        "update public.candidates set college='College '||(id%20) where email like 'screen-%';" +
+        "insert into public.job_descriptions(title,requirements,created_at) select 'Fixture listing '||i, 'Synthetic',now() from generate_series(1,1200) i;" +
+        "insert into public.interviews(candidate_id,interviewer_name,scheduled_date) select 1,'Fixture interviewer', now()+interval '1 hour' from generate_series(1,1100);" +
+        "insert into public.interviews(candidate_id,interviewer_name,scheduled_date) values (2,'Other workspace',now()+interval '1 hour'),(3,'Quarantined',now()+interval '1 hour');" +
+        "insert into public.candidate_timeline(candidate_id,event_type,title,description) values " +
+        "(1,'email_sent','Fixture','Private delivery claim'),(2,'interview_scheduled','Fixture','Private booking claim'),(3,'github_analyzed','Fixture','Quarantined');");
+      for (const [table, predicate] of [
+        ['job_descriptions', "title like 'Fixture listing %'"],
+        ['interviews', 'candidate_id=1'],
+        ['candidate_timeline', 'candidate_id=1'],
+      ]) {
+        await db.query("select workspace_internal.apply_verified_record_ownership($2,r.id,$1,'fixture-domain-reads'," +
+          "encode(sha256(convert_to((to_jsonb(r) - 'workspace_id')::text, 'UTF8')), 'hex')) from public." + table + ' r where ' + predicate,
+        [workspaceA, table]);
+      }
+      await assert.rejects(db.query("select workspace_internal.apply_verified_record_ownership('candidate_timeline',r.id,$1,'fixture-domain-reads'," +
+        "encode(sha256(convert_to((to_jsonb(r) - 'workspace_id')::text, 'UTF8')), 'hex')) from public.candidate_timeline r where candidate_id=2",
+      [workspaceA]), { code: '23503' });
+      await db.query("select workspace_internal.apply_verified_record_ownership('candidate_timeline',r.id,$1,'fixture-domain-reads'," +
+        "encode(sha256(convert_to((to_jsonb(r) - 'workspace_id')::text, 'UTF8')), 'hex')) from public.candidate_timeline r where candidate_id=2",
+      [workspaceB]);
+      await db.exec('analyze public.candidates; analyze public.interviews; analyze public.job_descriptions; analyze public.candidate_timeline;');
+
+      const legacyStart = performance.now();
+      const legacy = {
+        candidates: (await db.query('select * from public.candidates where workspace_id=$1 order by created_at desc,id', [workspaceA])).rows,
+        jobs: (await db.query('select * from public.job_descriptions where workspace_id=$1', [workspaceA])).rows,
+        interviews: (await db.query('select * from public.interviews where workspace_id=$1', [workspaceA])).rows,
+        timeline: (await db.query('select * from public.candidate_timeline where workspace_id=$1 order by created_at desc limit 15', [workspaceA])).rows,
+      };
+      console.log('T2b legacy-shaped fixture: four reads, ' + Buffer.byteLength(JSON.stringify(legacy)) +
+        ' JSON bytes, ' + (performance.now() - legacyStart).toFixed(1) + ' ms');
+
+      const page = async (resource, pageNumber = 1, limit = 20, search = null, status = null, candidate = null) =>
+        (await db.query('select public.recruitment_page_v1($1,$2,$3,$4,$5,$6) as result',
+          [resource, pageNumber, limit, search, status, candidate])).rows[0].result;
+      const overview = async () => (await db.query('select public.recruitment_overview_v1() as result')).rows[0].result;
+
+      await role('authenticated', userA, workspaceA, async () => {
+        const first = await page('jobs', 1, 20, 'Fixture listing');
+        const second = await page('jobs', 2, 20, 'Fixture listing');
+        assert.equal(first.total, 1200);
+        assert.equal(first.rows.length, 20);
+        assert(first.rows.at(-1).id < second.rows[0].id);
+        assert.deepEqual(Object.keys(first.rows[0]).sort(), ['created_at', 'id', 'title']);
+        assert.deepEqual(await page('jobs', 61, 20, 'Fixture listing'), { rows: [], total: 1200 });
+        assert.deepEqual(await page('jobs', 1, 20, '%'), { rows: [], total: 0 });
+        assert.deepEqual((await db.query("select id::int from public.job_descriptions where id in (1,2,3)")).rows, [{ id: 1 }]);
+        assert.equal((await db.query("select requirements from public.job_descriptions where id=1")).rows[0].requirements, 'Private requirements A');
+        const scheduled = await page('interviews', 1, 20, null, 'scheduled', 1);
+        assert.equal(scheduled.total, 1100);
+        assert.equal(scheduled.rows.length, 20);
+        assert(scheduled.rows.every((row) => row.candidate_id === 1 && !('interviewer_name' in row)));
+        assert.deepEqual(await page('interviews', 1, 20, null, 'completed'), { rows: [], total: 0 });
+        const events = await page('timeline', 1, 20, null, null, 1);
+        assert.equal(events.total, 1);
+        assert.equal(events.rows[0].event_type, 'email_sent');
+        assert(!('description' in events.rows[0]));
+        for (const id of [2, 3, 999999]) await assert.rejects(page('timeline', 1, 20, null, null, id), { code: 'P0002' });
+        await assert.rejects(page('interviews', 1, 20, null, 'scheduled', 2), { code: 'P0002' });
+        await assert.rejects(page('timeline', 1001), { code: '22023' });
+        await assert.rejects(page('interviews', 1, 20, 'invalid'), { code: '22023' });
+        await assert.rejects(db.query('select description from public.candidate_timeline'), { code: '42501' });
+        await assert.rejects(db.query('select interviewer_name from public.interviews'), { code: '42501' });
+        await assert.rejects(db.query('select * from public.job_match_results'), { code: '42501' });
+        await assert.rejects(db.query("update public.interviews set status='completed' where id=1"), { code: '42501' });
+
+        const start = performance.now();
+        const summary = await overview();
+        console.log('T2b overview fixture: one read, ' + Buffer.byteLength(JSON.stringify(summary)) +
+          ' JSON bytes, ' + (performance.now() - start).toFixed(1) + ' ms');
+        assert.equal(summary.jobs, 1201);
+        assert.equal(summary.candidates.total, 1201);
+        assert.equal(summary.candidates.hired, 1);
+        assert.equal(summary.candidates.validated, 601);
+        assert.equal(summary.candidates.average_score, 92);
+        assert.equal(summary.candidates.average_cgpa, 8);
+        assert.equal(summary.candidates.score_90, 601);
+        assert.equal(summary.candidates.score_80, 0);
+        assert.equal(summary.colleges.length, 12);
+        assert.deepEqual(summary.interviews, { total: 1100, upcoming: 1100, next_seven_days: 1100 });
+
+        const overviewPlanQuery = domainSql.slice(domainSql.indexOf('  with counts as ('), domainSql.indexOf('  return result;'))
+          .replace('into result from counts', 'from counts').replaceAll('workspace_id = workspace', 'workspace_id = $1').trim();
+        const pagePlan = (projection, relation, restriction, sort) => domainSql.split('$page$')[1]
+          .replaceAll('%1$s', projection).replaceAll('%2$I', relation).replaceAll('%3$s', restriction)
+          .replaceAll('%4$I', sort).replaceAll('$5', '$4::int').replaceAll('$6', '$5::int');
+        const scopedInterview = pagePlan('id, candidate_id, scheduled_date, duration_minutes, status', 'interviews',
+          'status = $2::text and candidate_id = $3::bigint', 'scheduled_date');
+        const scopedTimeline = pagePlan('id, candidate_id, created_at, event_type', 'candidate_timeline',
+          '$2::text is null and candidate_id = $3::bigint', 'created_at');
+        const jobs = pagePlan('id, title, created_at', 'job_descriptions',
+          'strpos(lower(title), lower($2::text)) > 0 and $3::bigint is null', 'created_at');
+        console.log('T2b list payload bytes: jobs=' + Buffer.byteLength(JSON.stringify(first)) +
+          ', interviews=' + Buffer.byteLength(JSON.stringify(scheduled)) + ', timeline=' + Buffer.byteLength(JSON.stringify(events)));
+        for (const [label, statement, parameters] of [
+          ['overview', overviewPlanQuery, [workspaceA]],
+          ['jobs page', jobs, [workspaceA, 'Fixture listing', null, 20, 0]],
+          ['interview page', scopedInterview, [workspaceA, 'scheduled', 1, 20, 0]],
+          ['timeline page', scopedTimeline, [workspaceA, null, 1, 20, 0]],
+          ['job detail', 'select id, title, created_at, requirements from public.job_descriptions where workspace_id=$1 and id=1', [workspaceA]],
+        ]) {
+          const plan = (await db.query('explain (analyze, buffers) ' + statement, parameters)).rows.map((row) => row['QUERY PLAN']);
+          console.log('T2b ' + label + ' inner statement plan: ' + plan.join('\n'));
+        }
+      });
+      await role('authenticated', userB, workspaceB, async () => {
+        const events = await page('timeline');
+        assert.equal(events.total, 1);
+        assert.equal(events.rows[0].candidate_id, 2);
+        await assert.rejects(page('timeline', 1, 20, null, null, 1), { code: 'P0002' });
+        const summary = await overview();
+        assert.equal(summary.candidates.total, 1);
+        assert.equal(summary.candidates.validated, 0);
+        assert.equal(summary.candidates.average_score, null);
+        assert.equal(summary.interviews.total, 0);
+      });
+      await role('anon', null, workspaceA, async () => await assert.rejects(overview(), { code: '42501' }));
+      await role('authenticated', userB, workspaceA, async () => await assert.rejects(page('jobs'), { code: '42501' }));
+      await db.query("update public.workspace_memberships set status='suspended' where user_id=$1", [userA]);
+      await role('authenticated', userA, workspaceA, async () => await assert.rejects(overview(), { code: '42501' }));
+      await db.query("delete from public.workspace_memberships where user_id=$1", [userA]);
+      await role('authenticated', userA, workspaceA, async () => await assert.rejects(page('jobs'), { code: '42501' }));
+      console.log('T2b SQL passed: workspace metrics, bounded related reads, parent checks, field restrictions and historical match hold.');
     }
 
     if (connect) {
