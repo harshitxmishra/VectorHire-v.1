@@ -137,7 +137,7 @@ export function UpcomingInterviewsWidget({
           <CalendarAgenda20Regular style={{ color: tokens.colorBrandForeground1 }} />
           <span className={styles.title}>Upcoming Interviews</span>
           <Badge appearance="tint" color="informative" size="small">
-            {scheduledUpcoming.length} Scheduled
+            {scheduledUpcoming.length} Recorded
           </Badge>
         </div>
         <Link href="/interview-scheduling" style={{ textDecoration: 'none' }}>
@@ -185,7 +185,7 @@ export function UpcomingInterviewsWidget({
                     <span>&bull;</span>
                     <span>{item.duration_minutes} min</span>
                     <span>&bull;</span>
-                    <span>{item.interviewer_name}</span>
+                    <span>{item.interviewer_name} · Calendar booking unverified</span>
                   </div>
                 </div>
 
@@ -196,9 +196,9 @@ export function UpcomingInterviewsWidget({
                       size="small"
                       icon={<Video16Regular />}
                       className={styles.actionButton}
-                      onClick={() => window.open(item.meet_link!, '_blank')}
+                      onClick={() => window.open(item.meet_link!, '_blank', 'noopener,noreferrer')}
                     >
-                      Join
+                      Meeting link
                     </Button>
                   )}
                   <Link href={`/candidates/${item.candidate_id}`} style={{ textDecoration: 'none' }}>

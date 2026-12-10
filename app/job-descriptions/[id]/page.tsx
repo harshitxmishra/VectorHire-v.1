@@ -235,7 +235,6 @@ function JobDetailContent() {
   const [matchesError, setMatchesError] = useState<string | null>(null);
 
   // Matching Execution State
-  const [matchingRunning, setMatchingRunning] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ text: string; intent: 'success' | 'error' | 'info' } | null>(null);
 
   // URL state parameters
@@ -381,36 +380,6 @@ function JobDetailContent() {
     loadMatches();
   }, [loadMatches]);
 
-  // Run/Refresh AI Matching
-  const handleRunMatching = async (force = false) => {
-    if (matchingRunning) return;
-    setMatchingRunning(true);
-    notify('Running AI matching across candidate pool...', 'info');
-
-    try {
-      const res = await fetchWithAuth('/api/job-matches/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          job_description_id: jobId,
-          force,
-        }),
-      });
-
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(body.error ?? 'AI matching failed.');
-      }
-
-      notify(`Matching complete: ${body.evaluated} candidate(s) evaluated.`, 'success');
-      await loadMatches();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Matching failed.', 'error');
-    } finally {
-      setMatchingRunning(false);
-    }
-  };
-
   const getScoreBadgeColor = (score: number) => {
     if (score >= 80) return { bg: 'rgba(34, 197, 94, 0.2)', text: '#4ade80', border: 'rgba(34, 197, 94, 0.4)' };
     if (score >= 65) return { bg: 'rgba(234, 179, 8, 0.2)', text: '#facc15', border: 'rgba(234, 179, 8, 0.4)' };
@@ -466,23 +435,9 @@ function JobDetailContent() {
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Button
-                appearance="primary"
-                icon={matchingRunning ? <Spinner size="tiny" /> : <SparkleRegular />}
-                disabled={matchingRunning}
-                onClick={() => handleRunMatching(false)}
-              >
-                {matchingRunning ? 'Running AI Matching...' : 'Run AI Matching'}
-              </Button>
+              <Link href="/ai-evaluation">Open individual match previews</Link>
 
-              <Button
-                appearance="secondary"
-                icon={<ArrowClockwiseRegular />}
-                disabled={matchingRunning}
-                onClick={() => handleRunMatching(true)}
-              >
-                Recompute All
-              </Button>
+
             </div>
           </div>
 
@@ -670,18 +625,11 @@ function JobDetailContent() {
           ) : totalMatchesForJob === 0 ? (
             <div className={styles.emptyState}>
               <SparkleRegular style={{ fontSize: '48px', color: tokens.colorBrandForeground1 }} />
-              <Title3>No Matches Calculated Yet</Title3>
+              <Title3>Validated Match History Unavailable</Title3>
               <Body2 style={{ color: tokens.colorNeutralForeground3 }}>
-                Evaluate candidates against this job description to see ranked match scores and skill overlap.
+                Stored matches are historical and unverified. Individual matching returns a current preview.
               </Body2>
-              <Button
-                appearance="primary"
-                icon={<SparkleRegular />}
-                disabled={matchingRunning}
-                onClick={() => handleRunMatching(false)}
-              >
-                {matchingRunning ? 'Evaluating Candidates...' : 'Run AI Matching Now'}
-              </Button>
+
             </div>
           ) : matches.length === 0 ? (
             <div className={styles.emptyState}>

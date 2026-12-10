@@ -1,3 +1,5 @@
+import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
+import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import { Injectable, Logger, OnModuleInit, OnApplicationShutdown } from '@nestjs/common';
 import { Queue, Job, JobsOptions } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -325,14 +327,15 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     }
 
     const state = await job.getState();
+    const invalidCompleted = state === 'completed' && !isCurrentEvaluation(job.returnvalue);
     const isFailed = state === 'failed';
 
     return {
       jobId: job.id ?? jobId,
-      state: state as JobStatusResponse['state'],
+      state: invalidCompleted ? 'failed' : state as JobStatusResponse['state'],
       correlationId: job.data?.correlationId,
-      result: state === 'completed' ? job.returnvalue : undefined,
-      error: isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
+      result: state === 'completed' && !invalidCompleted ? job.returnvalue : undefined,
+      error: invalidCompleted ? 'Evaluation incomplete or historical. Run a new evaluation.' : isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
       enqueuedAt: job.timestamp,
       finishedAt: job.finishedOn,
     };
@@ -395,14 +398,15 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     }
 
     const state = await job.getState();
+    const historical = state === 'completed' && !isCurrentGitHubCollection(job.returnvalue);
     const isFailed = state === 'failed';
 
     return {
       jobId: job.id ?? jobId,
-      state: state as GithubJobStatusResponse['state'],
+      state: historical ? 'unknown' : state as GithubJobStatusResponse['state'],
       correlationId: job.data?.correlationId,
-      result: state === 'completed' ? job.returnvalue : undefined,
-      error: isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
+      result: state === 'completed' && !historical ? job.returnvalue : undefined,
+      error: historical ? 'Historical GitHub collection is unverified.' : isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
       enqueuedAt: job.timestamp,
       finishedAt: job.finishedOn,
     };
@@ -465,14 +469,15 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     }
 
     const state = await job.getState();
+    const historical = state === 'completed';
     const isFailed = state === 'failed';
 
     return {
       jobId: job.id ?? jobId,
-      state: state as EmailJobStatusResponse['state'],
+      state: historical ? 'unknown' : state as EmailJobStatusResponse['state'],
       correlationId: job.data?.correlationId,
-      result: state === 'completed' ? job.returnvalue : undefined,
-      error: isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
+      error: historical ? 'Historical email result does not confirm delivery. Reconcile before retrying.'
+        : isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
       enqueuedAt: job.timestamp,
       finishedAt: job.finishedOn,
     };

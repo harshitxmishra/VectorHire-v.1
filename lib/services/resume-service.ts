@@ -1,3 +1,4 @@
+import { hasEvidenceText } from '@/lib/ai/validation';
 import { supabase } from '@/lib/supabase/client';
 import { aiGenerateText } from '@/lib/ai/client';
 import { safeFetchResumeBuffer } from '@/lib/utils/ssrf-protection';
@@ -18,13 +19,15 @@ export async function fetchResumeFile(resumeUrl: string): Promise<ResumeFetchRes
 }
 
 export async function extractTextFromBase64(base64: string, mimeType: string): Promise<string> {
-  return aiGenerateText({
+  const extracted = await aiGenerateText({
     prompt:
       'Extract all readable text content from this resume document. ' +
       'Return ONLY the extracted text, preserving the original structure with line breaks. ' +
-      'Do not summarize, omit, or add any commentary.',
+      'Do not summarize, omit, or add any commentary. If no text is readable, return only UNAVAILABLE.',
     document: { mimeType, base64 },
   });
+  if (!hasEvidenceText(extracted)) throw new Error('No readable resume text was extracted.');
+  return extracted;
 }
 
 export async function extractResumeText(resumeUrl: string): Promise<string> {

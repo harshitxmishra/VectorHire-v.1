@@ -221,7 +221,7 @@ export function RecentActivityFeed({ events, isLoading }: RecentActivityFeedProp
                         {candidateName}
                       </Link>
                       <Badge appearance="tint" size="small" color="subtle">
-                        {formatEventType(event.event_type)}
+                        {event.display_label ?? formatEventType(event.event_type)}
                       </Badge>
                     </div>
                     <span className={styles.timestamp}>{timeAgo}</span>

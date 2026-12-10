@@ -1,3 +1,4 @@
+import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import {
   Injectable,
   BadGatewayException,
@@ -20,11 +21,12 @@ export class AiService {
   async getCachedEvaluation(candidateId: number): Promise<CandidateEvaluationResult | null> {
     const { data: cached } = await supabase
       .from('candidates')
-      .select('ai_evaluation')
+      .select('ai_evaluation, ai_evaluated_at')
       .eq('id', candidateId)
       .single();
 
-    if (cached?.ai_evaluation) {
+    if (isCurrentEvaluation(cached?.ai_evaluation)
+      && Date.now() - Date.parse(cached?.ai_evaluated_at ?? '') < 7 * 86400000) {
       return cached.ai_evaluation as CandidateEvaluationResult;
     }
     return null;
@@ -47,12 +49,16 @@ export class AiService {
       }
     }
 
+    if (dto.candidate_id && !candidateRecord) {
+      throw new BadGatewayException('Candidate evidence is unavailable.');
+    }
+
     const evaluation = await runHiringCommittee({
       candidate_id: dto.candidate_id,
       full_name: dto.full_name,
       college: dto.college,
       cgpa: dto.cgpa,
-      github: dto.github,
+      github: candidateRecord ? candidateRecord.github : dto.github,
       status: dto.status,
       resume_text: candidateRecord?.resume_text,
       best_ai_project: candidateRecord?.best_ai_project,

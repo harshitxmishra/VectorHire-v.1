@@ -1,8 +1,11 @@
+import { hasMatchEvidence, hasEvidenceText, matchesAISchema } from '@/lib/ai/validation';
 import {
   Injectable,
+  ServiceUnavailableException,
   Inject,
   NotFoundException,
   BadGatewayException,
+  UnprocessableEntityException,
   InternalServerErrorException,
 } from '@nestjs/common';
 import { aiGenerateJSON } from '@/lib/ai/client';
@@ -21,6 +24,7 @@ import { JobRepository } from '@/lib/repositories/job-repository';
 import { TimelineRepository } from '@/lib/repositories/timeline-repository';
 
 export type MatchResult = {
+  persistence?: 'preview_only';
   matchPercentage: number;
   matchedSkills: string[];
   missingSkills: string[];
@@ -111,6 +115,10 @@ export class MatchingService {
       throw new NotFoundException('Job description not found.');
     }
 
+    if (!hasMatchEvidence(candidate) || !hasEvidenceText(jobDescription.requirements)) {
+      throw new UnprocessableEntityException('Insufficient evidence for JD matching.');
+    }
+
     const prompt = `You are a technical recruiter comparing a candidate against a job description.
 
 Job Description: ${jobDescription.title}
@@ -124,8 +132,6 @@ Best AI Project: ${candidate.best_ai_project ?? 'None provided'}
 Research Work: ${candidate.research_work ?? 'None provided'}
 GitHub: ${candidate.github ?? 'None provided'}
 Resume: ${candidate.resume_text ?? 'Not available'}
-Aptitude Score: ${candidate.test_la ?? 'Not taken'}
-Coding Score: ${candidate.test_code ?? 'Not taken'}
 
 Evaluate how well this candidate matches the job description. Score matchPercentage from 0-100.
 List matchedSkills (skills/requirements the candidate clearly satisfies) and missingSkills (requirements not evidenced).
@@ -134,70 +140,18 @@ Give a short experienceMatch and educationMatch assessment, and an overall recom
     let parsed: MatchResult;
     try {
       parsed = await aiGenerateJSON<MatchResult>({ prompt, schema: matchSchema });
+      if (!matchesAISchema(parsed, matchSchema)) throw new Error('Invalid match result.');
     } catch (error) {
       throw new BadGatewayException('JD matching is temporarily unavailable. Please try again shortly.');
     }
 
-    await this.jobMatchRepo.upsert({
-      candidate_id: dto.candidate_id,
-      job_description_id: dto.job_description_id,
-      match_percentage: parsed.matchPercentage,
-      matched_skills: parsed.matchedSkills,
-      missing_skills: parsed.missingSkills,
-      experience_match: parsed.experienceMatch,
-      education_match: parsed.educationMatch,
-      recommendation: parsed.recommendation,
-    });
-
-    await this.timelineRepo.create({
-      candidate_id: dto.candidate_id,
-      event_type: 'jd_matched',
-      details: `${parsed.matchPercentage}% match`,
-    });
-
-    return parsed;
+    return { ...parsed, persistence: 'preview_only' };
   }
 
   async batchEvaluateMatches(
-    jobDescriptionId: number,
-    dto: BatchMatchDto
-  ): Promise<{ evaluated: number; totalCandidates: number }> {
-    const jobDescription = await this.jobRepo.findById(jobDescriptionId);
-    if (!jobDescription) {
-      throw new NotFoundException(`Job description with ID ${jobDescriptionId} not found.`);
-    }
-
-    let candidateIdsToMatch: number[] = [];
-
-    if (dto.candidate_ids && dto.candidate_ids.length > 0) {
-      candidateIdsToMatch = dto.candidate_ids;
-    } else {
-      const allCandidates = await this.candidateRepo.findAll();
-      candidateIdsToMatch = allCandidates.map((c) => c.id);
-    }
-
-    if (!dto.force) {
-      const existingMatches = await this.jobMatchRepo.findByJobDescriptionId(jobDescriptionId);
-      const matchedSet = new Set(existingMatches.map((m) => m.candidate_id));
-      candidateIdsToMatch = candidateIdsToMatch.filter((id) => !matchedSet.has(id));
-    }
-
-    let evaluated = 0;
-    for (const candidateId of candidateIdsToMatch) {
-      try {
-        await this.evaluateCandidateMatch({
-          candidate_id: candidateId,
-          job_description_id: jobDescriptionId,
-        });
-        evaluated++;
-      } catch (err) {
-        // Continue processing batch even if single candidate fails
-      }
-    }
-
-    return {
-      evaluated,
-      totalCandidates: candidateIdsToMatch.length,
-    };
+    _jobDescriptionId: number,
+    _dto: BatchMatchDto
+  ): Promise<{ evaluated: number; totalCandidates: number; status: 'complete' | 'partial' | 'unavailable' }> {
+    throw new ServiceUnavailableException('Batch matching requires versioned storage. Use individual match previews.');
   }
 }
