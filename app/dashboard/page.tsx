@@ -28,7 +28,9 @@ import {
 import Link from 'next/link';
 import { useAppData } from '@/lib/hooks/use-app-data';
 import { useAppToast } from '@/lib/hooks/use-app-toast';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { HelloPreloader } from '@/components/portfolio-theme/HelloPreloader';
+import { ThreeCoreCanvas } from '@/components/portfolio-theme/ThreeCoreCanvas';
 
 const useStyles = makeStyles({
   container: {
@@ -122,6 +124,26 @@ export default function DashboardPage() {
   } = useAppData();
 
   const [refreshing, setRefreshing] = useState(false);
+  const [showPreloader, setShowPreloader] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (!sessionStorage.getItem('vh_preloader_seen')) {
+        setShowPreloader(true);
+      }
+    } catch {
+      // Ignore sessionStorage errors
+    }
+  }, []);
+
+  const handlePreloaderDone = () => {
+    setShowPreloader(false);
+    try {
+      sessionStorage.setItem('vh_preloader_seen', '1');
+    } catch {
+      // Ignore
+    }
+  };
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -130,8 +152,18 @@ export default function DashboardPage() {
     notify('Dashboard pipeline data refreshed.', 'success');
   };
 
+  const tickerItems = [
+    `CANDIDATES: ${candidates.length}`,
+    `OPEN JOBS: ${jobs.length}`,
+    `INTERVIEWS: ${interviews.length}`,
+    'COMMIT-PINNED GITHUB INTERROGATION',
+    '3-AGENT HIRING COMMITTEE',
+    'BULLMQ WORKERS ONLINE',
+  ];
+
   return (
     <MainLayout>
+      {showPreloader && <HelloPreloader onComplete={handlePreloaderDone} />}
       <div className={styles.container}>
         {/* Error Banner */}
         {error ? (
@@ -140,50 +172,169 @@ export default function DashboardPage() {
           </MessageBar>
         ) : null}
 
-        {/* Recruiter Command Center Header */}
-        <div className={styles.headerBanner}>
-          <div className={styles.headerTitleGroup}>
-            <div className={styles.titleRow}>
-              <WindowAd20Regular style={{ color: tokens.colorBrandForeground1 }} />
-              <span className={styles.bannerTitle}>Recruiter Command Center</span>
-              <Badge appearance="tint" color="brand">
-                Live Node
-              </Badge>
+        {/* Editorial Hero Command Center + 3D Computational Core */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(0, 1.35fr) minmax(260px, 0.65fr)',
+            gap: '20px',
+            padding: '24px',
+            backgroundColor: 'var(--card-bg)',
+            borderRadius: '10px',
+            border: '1px solid var(--border-color)',
+            alignItems: 'center',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div
+              className="font-mono-editorial"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '10px',
+                letterSpacing: '0.16em',
+                color: 'var(--text-gray-color)',
+                textTransform: 'uppercase',
+              }}
+            >
+              <span>[ 01 // RECRUITER COMMAND CENTER ]</span>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  border: '1px solid var(--border-color)',
+                  backgroundColor: 'var(--pill-bg)',
+                  color: '#10b981',
+                }}
+              >
+                <span style={{ width: '6px', height: '6px', borderRadius: '9999px', backgroundColor: '#10b981' }} />
+                LIVE NODE
+              </span>
             </div>
-            <span className={styles.bannerSubtitle}>
-              Continuous talent intelligence, pipeline stages, interview coordination, and AI skill matching.
-            </span>
+
+            <h1
+              className="font-condensed"
+              style={{
+                fontSize: 'clamp(2.25rem, 4.2vw, 3.6rem)',
+                fontWeight: 900,
+                lineHeight: 0.9,
+                letterSpacing: '-0.02em',
+                color: 'var(--text-color)',
+                margin: 0,
+              }}
+            >
+              <span className="hero-word">
+                {'COMMAND'.split('').map((ch, i) => (
+                  <span key={i} className="hero-letter">
+                    {ch}
+                  </span>
+                ))}
+                <span style={{ width: '12px' }} />
+                {'CENTER'.split('').map((ch, i) => (
+                  <span key={i} className="hero-letter" style={{ color: 'var(--text-gray-color)' }}>
+                    {ch}
+                  </span>
+                ))}
+              </span>
+            </h1>
+
+            <p
+              className="font-mono-editorial"
+              style={{
+                fontSize: '12px',
+                lineHeight: 1.6,
+                color: 'var(--text-gray-color)',
+                margin: 0,
+                maxWidth: '600px',
+              }}
+            >
+              Continuous talent intelligence, 8-stage pipeline orchestration, GitHub repository interrogation, and
+              3-agent hiring committee evaluation.
+            </p>
+
+            <div className={styles.headerActions}>
+              <Link href="/candidates" style={{ textDecoration: 'none' }}>
+                <Button size="small" appearance="secondary" icon={<People16Regular />} className={styles.actionButton}>
+                  Candidates
+                </Button>
+              </Link>
+
+              <Link href="/job-descriptions" style={{ textDecoration: 'none' }}>
+                <Button size="small" appearance="secondary" icon={<DocumentText16Regular />} className={styles.actionButton}>
+                  Jobs & Matching
+                </Button>
+              </Link>
+
+              <Link href="/interview-scheduling" style={{ textDecoration: 'none' }}>
+                <Button size="small" appearance="secondary" icon={<Calendar16Regular />} className={styles.actionButton}>
+                  Interviews
+                </Button>
+              </Link>
+
+              <Button
+                size="small"
+                appearance="primary"
+                icon={refreshing ? <Spinner size="tiny" /> : <ArrowClockwise16Regular />}
+                disabled={loading || refreshing}
+                onClick={handleRefresh}
+                className={styles.actionButton}
+              >
+                {refreshing ? 'Syncing...' : 'Sync Pipeline'}
+              </Button>
+            </div>
           </div>
 
-          <div className={styles.headerActions}>
-            <Link href="/candidates" style={{ textDecoration: 'none' }}>
-              <Button size="small" appearance="secondary" icon={<People16Regular />} className={styles.actionButton}>
-                Candidates
-              </Button>
-            </Link>
-
-            <Link href="/job-descriptions" style={{ textDecoration: 'none' }}>
-              <Button size="small" appearance="secondary" icon={<DocumentText16Regular />} className={styles.actionButton}>
-                Jobs & Matching
-              </Button>
-            </Link>
-
-            <Link href="/interview-scheduling" style={{ textDecoration: 'none' }}>
-              <Button size="small" appearance="secondary" icon={<Calendar16Regular />} className={styles.actionButton}>
-                Interviews
-              </Button>
-            </Link>
-
-            <Button
-              size="small"
-              appearance="primary"
-              icon={refreshing ? <Spinner size="tiny" /> : <ArrowClockwise16Regular />}
-              disabled={loading || refreshing}
-              onClick={handleRefresh}
-              className={styles.actionButton}
+          <div
+            style={{
+              border: '1px solid var(--border-color)',
+              borderRadius: '10px',
+              backgroundColor: 'var(--bg-color)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              className="font-mono-editorial"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                padding: '8px 12px',
+                borderBottom: '1px solid var(--border-color)',
+                fontSize: '10px',
+                color: 'var(--text-gray-color)',
+              }}
             >
-              {refreshing ? 'Syncing...' : 'Sync Pipeline'}
-            </Button>
+              <span>COMPUTATIONAL CORE // 3D</span>
+              <span style={{ color: '#10b981' }}>ONLINE</span>
+            </div>
+            <div style={{ height: '190px', width: '100%' }}>
+              <ThreeCoreCanvas />
+            </div>
+          </div>
+        </div>
+
+        {/* Live Workspace Marquee Ticker */}
+        <div
+          className="ticker-wrap font-mono-editorial"
+          style={{
+            border: '1px solid var(--border-color)',
+            borderRadius: '8px',
+            padding: '10px 0',
+            backgroundColor: 'var(--card-bg)',
+            fontSize: '11px',
+            letterSpacing: '0.12em',
+            color: 'var(--text-gray-color)',
+          }}
+        >
+          <div className="ticker-content">
+            {[...tickerItems, ...tickerItems].map((item, idx) => (
+              <span key={idx} style={{ padding: '0 24px' }}>
+                ◆ {item}
+              </span>
+            ))}
           </div>
         </div>
 

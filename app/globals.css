@@ -1,28 +1,71 @@
-/* Fluent UI v9 styles components via Griffel (CSS-in-JS).
-   Global CSS establishes a pristine base reset, smooth typography, and unobtrusive scrollbars. */
+/* VectorHire Editorial & Stealth Cyber Design System
+   Reverse-engineered from keshav-portfolio and unified with Fluent UI v9. */
 
-html,
-body {
-  margin: 0;
-  padding: 0;
-  height: 100%;
-  overflow: hidden;
-  font-family:
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI Variable Text",
-    "Segoe UI",
-    Roboto,
-    Helvetica,
-    Arial,
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
+:root {
+  --bg-color: #f7f7f7;
+  --text-color: #101010;
+  --text-gray-color: #686868;
+  --text-gray-second-color: #9e9e9e;
+  --white: #ffffff;
+  --border-color: #e2e2e2;
+  --card-bg: #ffffff;
+  --pill-bg: #eeeeee;
+  --accent-color: #101010;
+  --transition-main: cubic-bezier(0.11, 0.82, 0.39, 0.92);
+}
+
+.dark {
+  --bg-color: #0c0d10;
+  --text-color: #f4f4f6;
+  --text-gray-color: #8b92a0;
+  --text-gray-second-color: #585e6d;
+  --white: #141720;
+  --border-color: #20242f;
+  --card-bg: #12141a;
+  --pill-bg: #1a1e27;
+  --accent-color: #ffffff;
 }
 
 * {
   box-sizing: border-box;
+  border-color: var(--border-color);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+}
+
+html {
+  scroll-behavior: smooth;
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--bg-color);
+  color: var(--text-color);
+  font-family: var(--font-mono), "Spline Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.font-condensed {
+  font-family: var(--font-condensed), "Sofia Sans Condensed", sans-serif;
+}
+
+.font-mono-editorial {
+  font-family: var(--font-mono), "Spline Sans Mono", ui-monospace, monospace;
 }
 
 #__fluent-root {
@@ -36,33 +79,144 @@ a {
   text-decoration: none;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Unobtrusive, Theme-Aware Native Scrollbars                                 */
-/* Eliminates 3-sided border boxes and wide grey gutters                      */
-/* -------------------------------------------------------------------------- */
-
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+::selection {
+  background-color: #101010;
+  color: #ffffff;
 }
 
+.dark ::selection {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+/* Editorial underline hover link */
+.link-line {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.link-line::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  width: 0%;
+  height: 1.5px;
+  background-color: currentColor;
+  transition: width 0.35s var(--transition-main);
+}
+
+.link-line:hover::after {
+  width: 100%;
+}
+
+/* Hero kinetic typography */
+.hero-word {
+  display: flex;
+  overflow: hidden;
+  line-height: 0.85;
+}
+
+.hero-letter {
+  display: inline-block;
+  will-change: transform;
+  transition: transform 0.25s var(--transition-main), color 0.2s ease;
+}
+
+.hero-letter:hover {
+  transform: translateY(-8px) scale(1.03);
+  color: var(--text-gray-color);
+}
+
+.hero-title__number {
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  font-family: var(--font-condensed), "Sofia Sans Condensed", sans-serif;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.hero-title__number-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 1em;
+  overflow: hidden;
+}
+
+.hero-title__number-wrap span {
+  display: block;
+  height: 1em;
+  line-height: 1;
+  text-align: center;
+  will-change: transform;
+  transition: transform 1.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Marquee ticker */
+.ticker-wrap {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ticker-content {
+  display: inline-flex;
+  animation: ticker 35s linear infinite;
+}
+
+.ticker-wrap:hover .ticker-content {
+  animation-play-state: paused;
+}
+
+@keyframes ticker {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spin-reverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes pulse-subtle {
+  0%, 100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--bg-color);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
-  border-radius: 9999px;
-  border: 1px solid transparent;
+  background: var(--border-color);
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
+  background: var(--text-gray-second-color);
 }
 
 ::-webkit-scrollbar-corner {

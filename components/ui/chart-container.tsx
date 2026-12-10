@@ -36,12 +36,15 @@ const useStyles = makeStyles({
     gap: '2px',
   },
   title: {
-    fontSize: '14px',
-    fontWeight: 650,
-    letterSpacing: '-0.01em',
+    fontFamily: 'var(--font-condensed), "Sofia Sans Condensed", sans-serif',
+    fontSize: '18px',
+    fontWeight: 800,
+    letterSpacing: '0.01em',
+    textTransform: 'uppercase',
     color: tokens.colorNeutralForeground1,
   },
   caption: {
+    fontFamily: 'var(--font-mono), "Spline Sans Mono", monospace',
     fontSize: '11px',
     color: tokens.colorNeutralForeground3,
   },
