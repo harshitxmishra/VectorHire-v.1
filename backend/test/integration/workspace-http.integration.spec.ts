@@ -58,8 +58,8 @@ describe('Nest workspace HTTP contract', () => {
     }).compile();
     const app = module.createNestApplication();
     app.setGlobalPrefix('api/v1');
-    await app.init();
     try {
+      await app.listen(0, '127.0.0.1');
       const api = request(app.getHttpServer());
       const path = '/api/v1/workspace';
       const token = 'Bearer synthetic-session';
