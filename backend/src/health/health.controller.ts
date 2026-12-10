@@ -34,7 +34,7 @@ export class HealthController {
    * Determines whether the application is ready to accept user and API traffic.
    * Verifies critical backend infrastructure:
    *   - Supabase / PostgreSQL database connectivity
-   *   - Redis queue infrastructure connectivity
+   *   - Redis queue connectivity when fixture queues are enabled
    * Returns:
    *   - HTTP 200 { status: 'ok', checks: { database: 'ok', redis: 'ok' } } if all critical dependencies are ready.
    *   - HTTP 503 { status: 'degraded', checks: { database: ..., redis: ... } } if any dependency is unavailable.
@@ -43,7 +43,7 @@ export class HealthController {
   @Get('ready')
   async getReady(@Res({ passthrough: true }) res: Response) {
     let dbStatus: 'ok' | 'unavailable' = 'unavailable';
-    let redisStatus: 'ok' | 'unavailable' = 'unavailable';
+    let redisStatus: 'ok' | 'unavailable' | 'disabled' = 'unavailable';
 
     // 1. Verify Database Connectivity
     try {
@@ -59,7 +59,9 @@ export class HealthController {
     if (this.queueService) {
       try {
         const redisHealth = await this.queueService.isRedisHealthy();
-        if (redisHealth.status === 'healthy') {
+        if (redisHealth.status === 'disabled') {
+          redisStatus = 'disabled';
+        } else if (redisHealth.status === 'healthy') {
           redisStatus = 'ok';
         }
       } catch {
@@ -67,7 +69,7 @@ export class HealthController {
       }
     }
 
-    const isReady = dbStatus === 'ok' && redisStatus === 'ok';
+    const isReady = dbStatus === 'ok' && (redisStatus === 'ok' || redisStatus === 'disabled');
 
     if (!isReady) {
       res.status(HttpStatus.SERVICE_UNAVAILABLE);
@@ -91,7 +93,7 @@ export class HealthController {
   @Get()
   async getHealth() {
     let dbStatus: 'ok' | 'unavailable' = 'unavailable';
-    let redisStatus: 'ok' | 'unreachable' = 'unreachable';
+    let redisStatus: 'ok' | 'unreachable' | 'disabled' = 'unreachable';
     let queueMetrics: SystemQueueMetrics | null = null;
 
     // Database check
@@ -108,7 +110,9 @@ export class HealthController {
     if (this.queueService) {
       try {
         const redisHealth = await this.queueService.isRedisHealthy();
-        if (redisHealth.status === 'healthy') {
+        if (redisHealth.status === 'disabled') {
+          redisStatus = 'disabled';
+        } else if (redisHealth.status === 'healthy') {
           redisStatus = 'ok';
           queueMetrics = await this.queueService.getSystemQueueMetrics();
         } else {
@@ -120,7 +124,7 @@ export class HealthController {
       }
     }
 
-    const isHealthy = redisStatus === 'ok' && dbStatus === 'ok';
+    const isHealthy = (redisStatus === 'ok' || redisStatus === 'disabled') && dbStatus === 'ok';
 
     return {
       status: isHealthy ? 'ok' : 'degraded',

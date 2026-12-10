@@ -11,6 +11,11 @@ const mockWorkerInstance = {
   close: vi.fn().mockResolvedValue(undefined),
 };
 
+vi.mock('../src/queue/legacy-queue-policy', async (original) => ({
+  ...await original<typeof import('../src/queue/legacy-queue-policy')>(),
+  legacyQueuesAvailable: () => true,
+}));
+
 vi.mock('bullmq', () => {
   return {
     UnrecoverableError: class UnrecoverableError extends Error {},

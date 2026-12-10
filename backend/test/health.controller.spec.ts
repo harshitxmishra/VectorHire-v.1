@@ -82,6 +82,18 @@ describe('HealthController (Phase 5.3 Health, Liveness & Readiness)', () => {
       expect(mockResponse.status).not.toHaveBeenCalled();
     });
 
+    it('reports intentionally disabled fixture queues without marking database readiness unavailable', async () => {
+      mockQueueService.isRedisHealthy.mockResolvedValue({ status: 'disabled' });
+      await expect(controller.getReady(mockResponse as Response)).resolves.toMatchObject({
+        status: 'ok', checks: { database: 'ok', redis: 'disabled' },
+      });
+      await expect(controller.getHealth()).resolves.toMatchObject({
+        status: 'ok', redis: { status: 'disabled' }, queues: null,
+      });
+      expect(mockQueueService.getSystemQueueMetrics).not.toHaveBeenCalled();
+      expect(mockResponse.status).not.toHaveBeenCalled();
+    });
+
     it('should return HTTP 503 and degraded status when Redis is unavailable', async () => {
       mockQueueService.isRedisHealthy.mockResolvedValue({
         status: 'unreachable',

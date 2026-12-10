@@ -6,6 +6,11 @@ import { Job } from 'bullmq';
 import { AiEvaluationJobData, AiEvaluationJobResult } from '../src/queue/ai/ai-evaluation.types';
 import { DEFAULT_JOB_OPTIONS } from '../src/queue/queue.constants';
 
+vi.mock('../src/queue/legacy-queue-policy', async (original) => ({
+  ...await original<typeof import('../src/queue/legacy-queue-policy')>(),
+  legacyQueuesAvailable: () => true,
+}));
+
 vi.mock('bullmq', () => {
   const MockWorker = vi.fn().mockImplementation((name, processor, opts) => ({
     name,

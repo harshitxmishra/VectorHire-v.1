@@ -1,3 +1,4 @@
+import { LEGACY_FIXTURE_QUEUE_PREFIX, legacyQueuesAvailable } from '../legacy-queue-policy';
 import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import {
   Injectable,
@@ -31,6 +32,7 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
   ) {}
 
   onModuleInit() {
+    if (!legacyQueuesAvailable()) return;
     this.redisClient = createRedisClient();
 
     this.worker = new Worker<AiEvaluationJobData, AiEvaluationJobResult>(
@@ -40,6 +42,7 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
       },
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         concurrency: 5,
       }
     );

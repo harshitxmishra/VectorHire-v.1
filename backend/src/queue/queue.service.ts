@@ -1,3 +1,4 @@
+import { LEGACY_FIXTURE_QUEUE_PREFIX, legacyQueuesAvailable } from './legacy-queue-policy';
 import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
 import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import { Injectable, Logger, OnModuleInit, OnApplicationShutdown } from '@nestjs/common';
@@ -34,7 +35,7 @@ import { createRedisClient } from './redis.config';
 import { sanitizeJobErrorMessage } from '../common/logging/structured-logger.service';
 
 export interface RedisHealthResult {
-  status: 'healthy' | 'unhealthy' | 'unreachable';
+  status: 'healthy' | 'unhealthy' | 'unreachable' | 'disabled';
   latencyMs?: number;
   error?: string;
 }
@@ -64,12 +65,14 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
   private redisClient?: Redis;
 
   onModuleInit() {
+    if (!legacyQueuesAvailable()) return;
     this.redisClient = createRedisClient();
 
     this.demonstratorQueue = new Queue<DemonstratorJobData, DemonstratorJobResult>(
       QUEUE_NAMES.DEMONSTRATOR,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -78,6 +81,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.AI_EVALUATION,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -86,6 +90,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.RESUME_PROCESSING,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -94,6 +99,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.GITHUB_PROCESSING,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -102,6 +108,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.DATASET_PROCESSING,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -110,6 +117,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.EMAIL_PROCESSING,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -524,7 +532,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
    */
   async isRedisHealthy(): Promise<RedisHealthResult> {
     if (!this.redisClient) {
-      return { status: 'unreachable', error: 'Redis client not initialized' };
+      return legacyQueuesAvailable() ? { status: 'unreachable' } : { status: 'disabled' };
     }
 
     const start = Date.now();

@@ -5,6 +5,11 @@ import { Job } from 'bullmq';
 import { GithubJobData, GithubJobResult } from '../src/queue/github/github.types';
 
 // Mock bullmq and ioredis
+vi.mock('../src/queue/legacy-queue-policy', async (original) => ({
+  ...await original<typeof import('../src/queue/legacy-queue-policy')>(),
+  legacyQueuesAvailable: () => true,
+}));
+
 vi.mock('bullmq', () => {
   const MockWorker = vi.fn().mockImplementation((name, processor, opts) => ({
     name,

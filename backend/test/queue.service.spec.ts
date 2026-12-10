@@ -8,6 +8,11 @@ import { ResumeJobData } from '../src/queue/resume/resume.types';
 import { GithubJobData } from '../src/queue/github/github.types';
 
 // Mock bullmq and ioredis
+vi.mock('../src/queue/legacy-queue-policy', async (original) => ({
+  ...await original<typeof import('../src/queue/legacy-queue-policy')>(),
+  legacyQueuesAvailable: () => true,
+}));
+
 vi.mock('bullmq', () => {
   const MockQueue = vi.fn().mockImplementation(() => ({
     add: vi.fn().mockImplementation((name, data, opts) =>

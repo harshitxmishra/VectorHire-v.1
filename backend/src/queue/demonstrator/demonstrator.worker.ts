@@ -1,3 +1,4 @@
+import { LEGACY_FIXTURE_QUEUE_PREFIX, legacyQueuesAvailable } from '../legacy-queue-policy';
 import { Injectable, Logger, OnModuleInit, OnApplicationShutdown } from '@nestjs/common';
 import { Worker, Job } from 'bullmq';
 import { QUEUE_NAMES } from '../queue.constants';
@@ -14,6 +15,7 @@ export class DemonstratorWorker implements OnModuleInit, OnApplicationShutdown {
   private redisClient?: Redis;
 
   onModuleInit() {
+    if (!legacyQueuesAvailable()) return;
     this.redisClient = createRedisClient();
 
     this.worker = new Worker<DemonstratorJobData, DemonstratorJobResult>(
@@ -23,6 +25,7 @@ export class DemonstratorWorker implements OnModuleInit, OnApplicationShutdown {
       },
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         concurrency: 5,
       }
     );

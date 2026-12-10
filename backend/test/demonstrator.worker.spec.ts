@@ -4,6 +4,11 @@ import { DemonstratorWorker } from '../src/queue/demonstrator/demonstrator.worke
 import { DemonstratorJobData } from '../src/queue/demonstrator/demonstrator.types';
 
 // Mock bullmq and ioredis
+vi.mock('../src/queue/legacy-queue-policy', async (original) => ({
+  ...await original<typeof import('../src/queue/legacy-queue-policy')>(),
+  legacyQueuesAvailable: () => true,
+}));
+
 vi.mock('bullmq', () => {
   const MockWorker = vi.fn().mockImplementation(() => ({
     on: vi.fn(),
