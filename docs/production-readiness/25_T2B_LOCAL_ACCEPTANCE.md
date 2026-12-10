@@ -2,7 +2,7 @@
 
 ## Decision
 
-Phase I, consolidated T1 and T2a are accepted as LOCAL PASS. T2b is locally verified and submitted for review. C1 remains PARTIAL. Hosted staging and GitHub publication are pending. Production promotion remains restricted and the schema freeze is in effect.
+Phase I, consolidated T1 and T2a are accepted as LOCAL PASS. T2b is accepted as LOCAL PASS. See [the consolidated foundation report](26_FOUNDATIONS_LOCAL_ACCEPTANCE.md) for T2c–T4. C1 remains PARTIAL. Hosted staging and GitHub publication are pending. Production promotion remains restricted and the schema freeze is in effect.
 
 The original Dashboard and Analytics used `useAppData` to fetch all available candidates, job descriptions and interviews plus a recent timeline. It computed counts and distributions in the browser. Secondary fetch failures could appear as empty datasets, the UI labeled all jobs as open, and repeated navigation repeated the four requests. PostgREST row caps could undercount the actual workspace. The previous interview list also fetched the candidate directory and joined names in the browser. Historical match access was already restricted by Phase I, so T2b preserves that restriction.
 
