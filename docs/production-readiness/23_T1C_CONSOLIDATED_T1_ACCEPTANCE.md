@@ -56,13 +56,13 @@ Synthetic authorization tests covered positive reads in two workspaces, anonymou
 |---|---|---|
 | T1a · Identity | Accepted locally | [Membership and authorization](21_T1A_ENGINEERING_AND_PUBLICATION.md) |
 | T1b · Ownership | Accepted locally | [Verified assignment and quarantine](22_T1B_LOCAL_ACCEPTANCE.md) |
-| T1c · Database enforcement | Locally verified, submitted for review | This report and the executable SQL rehearsals |
+| T1c · Database enforcement | Accepted as LOCAL PASS | This report and the executable SQL rehearsals |
 
-Phase I remains LOCAL PASS. Staging verification, remote publication, and production promotion remain separate open gates. C1 remains PARTIAL and the production schema remains frozen. T2 stays unopened. The modular monolith and existing Phase E and U scope remain in force.
+Phase I remains LOCAL PASS. Staging verification, remote publication, and production promotion remain separate open gates. C1 remains PARTIAL and the production schema remains frozen. Consolidated T1 is accepted as LOCAL PASS. T2a is tracked in the [candidate read acceptance report](24_T2A_LOCAL_ACCEPTANCE.md). The modular monolith and existing Phase E and U scope remain in force.
 
 ## Publication readiness
 
-Proposed first remote review branch is `codex/t1c-tenant-enforcement`, based on reviewed remote `main` at `aa2e7cd`. The local exact-range manifest records its intended tip, complete history, changed paths and scan outputs. Private C1 evidence and recovery artifacts are outside that range.
+The T1c proposal used `codex/t1c-tenant-enforcement`, based on reviewed remote `main` at `aa2e7cd`. The T2a operator package supersedes the T1c proposal and records the exact branch, range, inventory and scan outputs. Private C1 evidence and recovery artifacts are outside that range.
 
 Approve the range and review the notices and license first. Configure main to require a PR and reviewer approval, dismiss stale approvals, prohibit force pushes and deletion, and require successful app and infrastructure checks after their exact runner check names are observed. Verify read-only permissions, synthetic inputs, fork approval settings, and no production credentials or privileged deployment jobs on contributor workflows. The production deployment remains separately approved.
 
