@@ -1,3 +1,4 @@
+import { completedEvaluation } from '../fixtures/evaluation';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueueService } from '../../src/queue/queue.service';
 import { AiEvaluationWorker } from '../../src/queue/ai/ai-evaluation.worker';
@@ -73,7 +74,8 @@ describe('Async Queue & Worker Integration Boundary', () => {
     it('AiEvaluationWorker delegates to AiService, captures correlation ID, and completes', async () => {
       const mockAiService = {
         evaluateCandidate: vi.fn().mockResolvedValue({
-          score: 92,
+          ...completedEvaluation(88),
+          score: 92, calibrated_score: 92,
           recommendation: 'Strong candidate with deep ML background',
           technicalSkills: ['Python', 'PyTorch'],
           softSkills: ['Leadership'],
@@ -176,7 +178,7 @@ describe('Async Queue & Worker Integration Boundary', () => {
       expect(mockGithubService.analyzeCandidate).toHaveBeenCalledWith(103, true);
     });
 
-    it('EmailWorker sends bulk emails via EmailService and logs structured completion', async () => {
+    it('EmailWorker refuses to report success from a legacy send result', async () => {
       const mockEmailService = {
         sendEmails: vi.fn().mockResolvedValue({
           sent: 2,
@@ -202,13 +204,8 @@ describe('Async Queue & Worker Integration Boundary', () => {
         opts: { attempts: 3 },
       } as unknown as Job;
 
-      const result = await worker.processJob(mockJob as any);
-
-      expect(result.total).toBe(2);
-      expect(result.sent).toBe(2);
-      expect(result.failed).toBe(0);
-      expect(result.correlationId).toBe('corr-em-worker-1');
-      expect(mockEmailService.sendEmails).toHaveBeenCalled();
+      await expect(worker.processJob(mockJob as any)).rejects.toThrow('reconcilable');
+      expect(mockEmailService.sendEmails).toHaveBeenCalledTimes(1);
     });
   });
 

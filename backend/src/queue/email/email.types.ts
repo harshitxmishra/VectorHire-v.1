@@ -29,7 +29,7 @@ export interface EmailJobResult {
 
 export interface EmailJobStatusResponse {
   jobId: string;
-  state: 'completed' | 'active' | 'waiting' | 'delayed' | 'failed' | 'queued';
+  state: 'completed' | 'active' | 'waiting' | 'delayed' | 'failed' | 'queued' | 'unknown';
   correlationId?: string;
   result?: EmailJobResult;
   error?: string;

@@ -29,21 +29,23 @@ export async function GET(
       : interview.candidates;
 
     const candidateName = candidate?.full_name || 'Candidate';
-    const candidateEmail = candidate?.email || 'candidate@vectorhire.ai';
+    const candidateEmail = candidate?.email;
     const interviewerName = interview.interviewer_name || 'Technical Interviewer';
-    const meetLink = interview.meet_link || 'https://meet.jit.si/vectorhire-interview';
+    const meetLink = interview.meet_link;
+    if (!meetLink || interview.status !== 'scheduled') {
+      return NextResponse.json({ error: 'Calendar export unavailable.' }, { status: 409 });
+    }
 
     const icsContent = generateIcsInvite({
       eventId: interview.calendar_event_id || `interview-${interview.id}`,
       summary: `Interview: ${candidateName} with ${interviewerName}`,
-      description: `VectorHire Interview\nCandidate: ${candidateName}\nInterviewer: ${interviewerName}\nLink: ${meetLink}`,
+      description: `Tentative calendar export. This file does not confirm a Google booking or invitation.\nVectorHire Interview\nCandidate: ${candidateName}\nInterviewer: ${interviewerName}\nLink: ${meetLink}`,
       startTime: new Date(interview.scheduled_date),
-      durationMinutes: interview.duration_minutes || 60,
+      durationMinutes: interview.duration_minutes,
       meetLink,
       candidateName,
       candidateEmail,
       interviewerName,
-      interviewerEmail: 'interviewer@vectorhire.ai',
     });
 
     return new Response(icsContent, {

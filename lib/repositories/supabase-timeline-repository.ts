@@ -5,6 +5,31 @@ import {
   CreateTimelineEventData,
 } from './timeline-repository';
 
+const recordedEvents: Record<string, { display_label: string; details: string }> = {
+  ai_evaluated: {
+    display_label: 'Evaluation recorded',
+    details: 'Open current validated intelligence to review.',
+  },
+  github_analyzed: {
+    display_label: 'GitHub analysis recorded',
+    details: 'Review a current collection for evidence.',
+  },
+  jd_matched: { display_label: 'Historical match recorded', details: 'Match result unverified.' },
+  assessment_sent: { display_label: 'Assessment attempt recorded', details: 'Delivery unverified.' },
+  email_sent: { display_label: 'Communication attempt recorded', details: 'Delivery unverified.' },
+  offer_sent: { display_label: 'Offer activity recorded', details: 'Delivery unverified.' },
+  offer_extended: { display_label: 'Offer activity recorded', details: 'Delivery unverified.' },
+  offer_accepted: { display_label: 'Acceptance recorded', details: 'Historical outcome unverified.' },
+  offer_declined: { display_label: 'Decline recorded', details: 'Historical outcome unverified.' },
+  interview_scheduled: { display_label: 'Interview recorded', details: 'Google booking and invitations unverified.' },
+};
+
+function projectTimelineEvent(event: TimelineEvent): TimelineEvent {
+  return Object.prototype.hasOwnProperty.call(recordedEvents, event.event_type)
+    ? { ...event, ...recordedEvents[event.event_type] }
+    : event;
+}
+
 export class SupabaseTimelineRepository implements TimelineRepository {
   async findByCandidateId(candidateId: number): Promise<TimelineEvent[]> {
     const { data, error } = await supabase
@@ -16,7 +41,7 @@ export class SupabaseTimelineRepository implements TimelineRepository {
     if (error) {
       throw new Error(`Database error fetching timeline for candidate ${candidateId}: ${error.message}`);
     }
-    return data ?? [];
+    return (data ?? []).map(projectTimelineEvent);
   }
 
   async create(input: CreateTimelineEventData): Promise<TimelineEvent> {
@@ -58,6 +83,6 @@ export class SupabaseTimelineRepository implements TimelineRepository {
     if (error) {
       throw new Error(`Database error fetching recent timeline events: ${error.message}`);
     }
-    return data ?? [];
+    return (data ?? []).map(projectTimelineEvent);
   }
 }

@@ -7,12 +7,8 @@ export async function GET(
 ) {
   try {
     const { token } = await params;
-    const { offer, downloadUrl } = await getOfferByToken(token);
-
-    // If downloadUrl is a direct presigned S3 url, redirect directly to it
-    if (downloadUrl && downloadUrl.startsWith('http') && !downloadUrl.includes('/api/offers/')) {
-      return NextResponse.redirect(downloadUrl);
-    }
+    const { offer, isExpired } = await getOfferByToken(token);
+    if (isExpired) return NextResponse.json({ error: 'Offer has expired.' }, { status: 410 });
 
     const candidateName =
       (Array.isArray(offer.candidates) ? offer.candidates[0]?.full_name : offer.candidates?.full_name) ||
@@ -31,7 +27,9 @@ export async function GET(
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
-        'Content-Disposition': `inline; filename="Offer_Letter_${candidateName.replace(/\s+/g, '_')}.html"`,
+        'Content-Disposition': 'inline; filename="offer-letter.html"',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       },
     });
   } catch (err) {

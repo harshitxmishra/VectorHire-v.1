@@ -97,13 +97,13 @@ export default function InterviewSchedulingPage() {
         <div className={styles.name}>{interview.candidates?.full_name ?? 'Unknown candidate'}</div>
         <div className={styles.meta}>
           {new Date(interview.scheduled_date).toLocaleString()} • {interview.duration_minutes}min •{' '}
-          {interview.interviewer_name}
+          {interview.interviewer_name} · Calendar booking unverified
         </div>
       </div>
       <div className={styles.actions}>
         {interview.meet_link ? (
-          <Button appearance="secondary" size="small" icon={<VideoRegular />} onClick={() => window.open(interview.meet_link!, '_blank')}>
-            Meet
+          <Button appearance="secondary" size="small" icon={<VideoRegular />} onClick={() => window.open(interview.meet_link!, '_blank', 'noopener,noreferrer')}>
+            Meeting link
           </Button>
         ) : null}
         <Badge
@@ -148,14 +148,14 @@ export default function InterviewSchedulingPage() {
             )}
           </ChartContainer>
 
-          <ChartContainer title="Today's Interviews" subtitle={`${todaysInterviews.length} scheduled today`}>
+          <ChartContainer title="Today's Interviews" subtitle={`${todaysInterviews.length} recorded for today`}>
             <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM }}>
               {todaysInterviews.length === 0 ? <p>No interviews today.</p> : todaysInterviews.map((i) => renderInterview(i, true))}
             </div>
           </ChartContainer>
         </div>
 
-        <ChartContainer title="Upcoming Interviews">
+        <ChartContainer title="Upcoming Interview Records">
           <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM }}>
             {upcoming.length === 0 ? <p>No upcoming interviews.</p> : upcoming.map((i) => renderInterview(i, true))}
           </div>
@@ -181,7 +181,7 @@ export default function InterviewSchedulingPage() {
         defaultDate={selectedDate}
         candidates={candidates}
         onScheduled={() => {
-          notify('Interview scheduled.', 'success');
+          notify('Local interview recorded. No Google Calendar booking or invitation was sent.', 'info');
           load();
         }}
       />

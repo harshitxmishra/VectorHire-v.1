@@ -40,6 +40,22 @@ describe('SupabaseTimelineRepository', () => {
     expect(mockQuery.order).toHaveBeenCalledWith('created_at', { ascending: true });
   });
 
+  it('shows historical communication as an unverified attempt without rewriting it', async () => {
+    const historical = Object.freeze({ ...mockTimelineEvent, event_type: 'assessment_sent', details: 'Delivered' });
+    const query = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      order: vi.fn().mockResolvedValue({ data: [historical], error: null }),
+      update: vi.fn(),
+    };
+    vi.mocked(supabase.from).mockReturnValue(query as never);
+    expect(await repository.findByCandidateId(10)).toMatchObject([{
+      event_type: 'assessment_sent', display_label: 'Assessment attempt recorded', details: 'Delivery unverified.',
+    }]);
+    expect(historical.details).toBe('Delivered');
+    expect(query.update).not.toHaveBeenCalled();
+  });
+
   it('should create and append a timeline event', async () => {
     const mockQuery = {
       insert: vi.fn().mockReturnThis(),

@@ -61,7 +61,7 @@ describe('InterviewsController', () => {
       duration_minutes: 45,
     };
     const result = await controller.create(dto);
-    expect(result).toEqual(mockInterview);
+    expect(result).toEqual({ ...mockInterview, booking_status: 'local_alternative', invitation_status: 'not_attempted' });
     expect(service.create).toHaveBeenCalledWith(dto);
   });
 
