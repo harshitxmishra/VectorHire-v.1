@@ -2,10 +2,11 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import type { FormEvent } from 'react';
 import { Button, Field, Input, Select, Spinner, Title2, makeStyles, tokens } from '@fluentui/react-components';
 import { MainLayout } from '@/components/layout/main-layout';
-import { fetchWithAuth, safeParseApiResponse } from '@/lib/utils/api-client';
+import { useWorkspaceRead } from '@/lib/hooks/use-workspace-read';
+import { TimelinePanel } from '@/components/recruitment/recruitment-reads';
 import { CANDIDATE_READ_ENDPOINT, type CandidateDetail, type CandidateReadPage } from '@/lib/repositories/candidate-read-contract';
 
 const useStyles = makeStyles({
@@ -13,28 +14,6 @@ const useStyles = makeStyles({
   table: { overflowX: 'auto' },
   pager: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacingHorizontalM },
 });
-
-type ReadState<T> = { url: string; result: T } | { url: string; error: string };
-
-function useCandidateRead<T>(url: string) {
-  const [state, setState] = useState<ReadState<T>>();
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const abort = new AbortController();
-    async function request() {
-      try {
-        const response = await fetchWithAuth(url, { signal: abort.signal, cache: 'no-store' });
-        const result = await safeParseApiResponse<T>(response);
-        if (!abort.signal.aborted) setState({ url, result });
-      } catch (error) {
-        if (!abort.signal.aborted) setState({ url, error: error instanceof Error ? error.message : 'Candidate read unavailable.' });
-      }
-    }
-    void request();
-    return () => abort.abort();
-  }, [url, attempt]);
-  return { current: state?.url === url ? state : undefined, retry: () => { setState(undefined); setAttempt((n) => n + 1); } };
-}
 
 function ReadFailure({ message, retry }: { message: string; retry: () => void }) {
   return <div role="alert"><p>{message}</p><Button onClick={retry}>Retry</Button></div>;
@@ -44,7 +23,7 @@ export function CandidateDirectory({ query, legacyAvailable }: { query: string; 
   const styles = useStyles();
   const router = useRouter();
   const params = new URLSearchParams(query);
-  const { current, retry } = useCandidateRead<CandidateReadPage>(`${CANDIDATE_READ_ENDPOINT}?${query}`);
+  const { current, retry } = useWorkspaceRead<CandidateReadPage>(`${CANDIDATE_READ_ENDPOINT}?${query}`);
   const result = current && 'result' in current ? current.result : undefined;
 
   function apply(event: FormEvent<HTMLFormElement>) {
@@ -105,7 +84,7 @@ export function CandidateDirectory({ query, legacyAvailable }: { query: string; 
 }
 
 export function CandidateDetailView({ id, legacyAvailable }: { id: string; legacyAvailable: boolean }) {
-  const { current, retry } = useCandidateRead<CandidateDetail>(`${CANDIDATE_READ_ENDPOINT}/${encodeURIComponent(id)}`);
+  const { current, retry } = useWorkspaceRead<CandidateDetail>(`${CANDIDATE_READ_ENDPOINT}/${encodeURIComponent(id)}`);
   const candidate = current && 'result' in current ? current.result : undefined;
   return <MainLayout>
     <Link href="/candidates">Back to candidates</Link>
@@ -120,6 +99,7 @@ export function CandidateDetailView({ id, legacyAvailable }: { id: string; legac
         ['Recorded coding score', candidate.test_code], ['Recorded assessment score', candidate.test_la],
         ['GitHub', candidate.github], ['Resume processing status', candidate.parsing_status],
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? 'Unavailable'}</dd></div>)}</dl>
+      <TimelinePanel candidateId={candidate.id} />
     </>}
   </MainLayout>;
 }
