@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Button, Field, Input, Select, Spinner, Title2, Title3, makeStyles, tokens } from '@fluentui/react-components';
 import { MainLayout } from '@/components/layout/main-layout';
 import { ScoreDistributionChart } from '@/components/analytics/ScoreDistributionChart';
+import { RecruitmentWriteControls } from './recruitment-write-controls';
 import { useWorkspaceRead } from '@/lib/hooks/use-workspace-read';
 import {
   RECRUITMENT_READS, type InterviewSummary, type JobDetail, type JobSummary, type ReadPage,
@@ -51,7 +52,7 @@ function List<T extends { id: number }>({ data, empty, row, onPage }: {
   </>;
 }
 
-export function JobsDirectory({ legacyAvailable }: { legacyAvailable: boolean }) {
+export function JobsDirectory({ legacyAvailable, scopedAvailable }: { legacyAvailable: boolean; scopedAvailable: boolean }) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const styles = useStyles();
@@ -63,6 +64,7 @@ export function JobsDirectory({ legacyAvailable }: { legacyAvailable: boolean })
   }
   return <MainLayout>
     <Title2 as="h1">Job descriptions</Title2>
+    {scopedAvailable && <RecruitmentWriteControls resource="jobs" />}
     {legacyAvailable && <Link href="?legacy=1">Open legacy fixture workspace</Link>}
     <form className={styles.filters} onSubmit={submit}>
       <Field label="Search job titles"><Input name="search" maxLength={120} /></Field>
@@ -75,13 +77,14 @@ export function JobsDirectory({ legacyAvailable }: { legacyAvailable: boolean })
   </MainLayout>;
 }
 
-export function JobReadView({ id, legacyAvailable }: { id: string; legacyAvailable: boolean }) {
+export function JobReadView({ id, legacyAvailable, scopedAvailable }: { id: string; legacyAvailable: boolean; scopedAvailable: boolean }) {
   const styles = useStyles();
   return <MainLayout>
     <Link href="/job-descriptions">Back to job descriptions</Link>
     <ReadResult<JobDetail> url={`${RECRUITMENT_READS}/jobs/${encodeURIComponent(id)}`} loading="Loading job">
       {(job) => <>
         <Title2 as="h1">{job.title}</Title2>
+        {scopedAvailable && <RecruitmentWriteControls resource="jobs" recordId={job.id} />}
         {legacyAvailable && <Link href="?legacy=1">Open legacy fixture job</Link>}
         <p className={styles.description}>{job.requirements || 'Requirements unavailable.'}</p>
         {job.matchAvailability === 'versioned_results_required' && <p>Match rankings are unavailable pending versioned evaluations.</p>}

@@ -16,3 +16,7 @@ export function legacyOperationsAvailable(): boolean {
     && isLoopbackUrl(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '')
     && (!process.env.SUPABASE_URL || isLoopbackUrl(process.env.SUPABASE_URL));
 }
+
+export function legacyHttpOperationsAvailable(): boolean {
+  return legacyOperationsAvailable() && process.env.VECTORHIRE_LOCAL_LEGACY_HTTP === 'true';
+}

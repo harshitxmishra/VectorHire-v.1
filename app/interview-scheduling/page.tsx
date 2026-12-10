@@ -1,9 +1,9 @@
 import { InterviewDirectory } from '@/components/recruitment/recruitment-reads';
-import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
+import { legacyHttpOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 import LegacyPage from './legacy-page';
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ legacy?: string }> }) {
-  const legacyAvailable = legacyOperationsAvailable();
+  const legacyAvailable = legacyHttpOperationsAvailable();
   if (legacyAvailable && (await searchParams).legacy === '1') return <LegacyPage />;
   return <InterviewDirectory legacyAvailable={legacyAvailable} />;
 }

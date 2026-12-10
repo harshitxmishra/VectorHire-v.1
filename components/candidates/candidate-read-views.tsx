@@ -6,6 +6,9 @@ import type { FormEvent } from 'react';
 import { Button, Field, Input, Select, Spinner, Title2, makeStyles, tokens } from '@fluentui/react-components';
 import { MainLayout } from '@/components/layout/main-layout';
 import { useWorkspaceRead } from '@/lib/hooks/use-workspace-read';
+import { RecruitmentWriteControls } from '@/components/recruitment/recruitment-write-controls';
+import { DatasetImportControls } from '@/components/recruitment/dataset-import-controls';
+import { CandidateDirectorySensitiveReads, CandidatePrivateDocuments } from '@/components/recruitment/sensitive-read-controls';
 import { TimelinePanel } from '@/components/recruitment/recruitment-reads';
 import { CANDIDATE_READ_ENDPOINT, type CandidateDetail, type CandidateReadPage } from '@/lib/repositories/candidate-read-contract';
 
@@ -19,7 +22,7 @@ function ReadFailure({ message, retry }: { message: string; retry: () => void })
   return <div role="alert"><p>{message}</p><Button onClick={retry}>Retry</Button></div>;
 }
 
-export function CandidateDirectory({ query, legacyAvailable }: { query: string; legacyAvailable: boolean }) {
+export function CandidateDirectory({ query, legacyAvailable, scopedAvailable }: { query: string; legacyAvailable: boolean; scopedAvailable: boolean }) {
   const styles = useStyles();
   const router = useRouter();
   const params = new URLSearchParams(query);
@@ -45,6 +48,11 @@ export function CandidateDirectory({ query, legacyAvailable }: { query: string; 
 
   return <MainLayout>
     <Title2 as="h1">Candidates</Title2>
+    {scopedAvailable && <>
+      <RecruitmentWriteControls resource="candidates" />
+      <DatasetImportControls />
+      <CandidateDirectorySensitiveReads />
+    </>}
     {legacyAvailable && <Link href="/candidates?legacy=1">Open legacy fixture workspace</Link>}
     <form key={query} className={styles.filters} onSubmit={apply}>
       <Field label="Search"><Input name="search" defaultValue={params.get('search') ?? ''} maxLength={120} /></Field>
@@ -83,7 +91,7 @@ export function CandidateDirectory({ query, legacyAvailable }: { query: string; 
   </MainLayout>;
 }
 
-export function CandidateDetailView({ id, legacyAvailable }: { id: string; legacyAvailable: boolean }) {
+export function CandidateDetailView({ id, legacyAvailable, scopedAvailable }: { id: string; legacyAvailable: boolean; scopedAvailable: boolean }) {
   const { current, retry } = useWorkspaceRead<CandidateDetail>(`${CANDIDATE_READ_ENDPOINT}/${encodeURIComponent(id)}`);
   const candidate = current && 'result' in current ? current.result : undefined;
   return <MainLayout>
@@ -99,6 +107,10 @@ export function CandidateDetailView({ id, legacyAvailable }: { id: string; legac
         ['Recorded coding score', candidate.test_code], ['Recorded assessment score', candidate.test_la],
         ['GitHub', candidate.github], ['Resume processing status', candidate.parsing_status],
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? 'Unavailable'}</dd></div>)}</dl>
+      {scopedAvailable && <>
+        <RecruitmentWriteControls resource="candidates" recordId={candidate.id} />
+        <CandidatePrivateDocuments candidateId={candidate.id} />
+      </>}
       <TimelinePanel candidateId={candidate.id} />
     </>}
   </MainLayout>;

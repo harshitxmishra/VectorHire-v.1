@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyServerAuth } from '@/lib/auth/server-auth';
-import { workspacePermissionForRequest } from '@/lib/workspaces/access';
-import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
+import { isScopedRecruitmentRoute, workspacePermissionForRequest } from '@/lib/workspaces/access';
+import { legacyHttpOperationsAvailable, legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname.replace(/\/$/, '');
@@ -10,6 +10,12 @@ export async function proxy(request: NextRequest) {
 
   if (!legacyOperationsAvailable()) {
     return NextResponse.json({ error: 'Recruiting operations are restricted pending workspace data scoping.' }, { status: 503 });
+  }
+
+  if (path === '/api/offer-access' && ['GET', 'POST'].includes(request.method)) return NextResponse.next();
+
+  if ((!path.startsWith('/api/v1/') || !isScopedRecruitmentRoute(path)) && !legacyHttpOperationsAvailable()) {
+    return NextResponse.json({ error: 'Legacy operations require explicit isolated fixture access.' }, { status: 503 });
   }
 
   const auth = await verifyServerAuth(request, workspacePermissionForRequest(path, request.method));

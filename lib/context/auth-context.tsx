@@ -21,6 +21,7 @@ interface AuthContextType {
   accessToken: string | null;
   loading: boolean;
   workspaceName: string;
+  workspaceId: string | null;
   signInWithPassword: (email: string, password: string) => Promise<{ error?: string }>;
   signUpWithPassword: (
     email: string,
@@ -42,6 +43,7 @@ const AuthContext = createContext<AuthContextType>({
   accessToken: null,
   loading: true,
   workspaceName: '',
+  workspaceId: null,
   signInWithPassword: async () => ({}),
   signUpWithPassword: async () => ({}),
   signOut: async () => {},
@@ -269,6 +271,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const selectWorkspace = (id?: string) => {
+    setWorkspaceAccess(null);
+    setWorkspacePending(true);
     setWorkspaceRequest({ id });
   };
 
@@ -298,6 +302,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         accessToken: session?.access_token || null,
         loading,
         workspaceName: activeWorkspace?.workspaceName ?? '',
+        workspaceId: activeWorkspace?.workspaceId ?? null,
         signInWithPassword,
         signUpWithPassword,
         signOut,

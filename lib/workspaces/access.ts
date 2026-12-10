@@ -35,6 +35,10 @@ function workspaceRoute(path: string): string {
   return path.toLowerCase().replace(/^\/api(?:\/v1)?(?=\/|$)/, '').replace(/\/$/, '');
 }
 
+export function isScopedRecruitmentRoute(path: string): boolean {
+  return /^\/(?:candidate-directory|recruitment-reads|recruitment-writes|sensitive-reads|async-jobs)(?:\/|$)/.test(workspaceRoute(path));
+}
+
 export function requiresWorkspaceMutationBearer(path: string, method: string): boolean {
   return !['GET', 'HEAD', 'OPTIONS'].includes(method)
     && /^\/(?:recruitment-writes|sensitive-reads|async-jobs)(?:\/|$)/.test(workspaceRoute(path));

@@ -22,6 +22,10 @@ import { StorageModule } from './storage/storage.module';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 
+import { SensitiveReadsModule } from './sensitive-reads/sensitive-reads.module';
+import { RecruitmentWritesModule } from './recruitment-writes/recruitment-writes.module';
+import { AsyncJobsModule } from './async-jobs/async-jobs.module';
+
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -52,6 +56,9 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
     DatasetsModule,
     StorageModule,
     RecruitmentReadsModule,
+    SensitiveReadsModule,
+    RecruitmentWritesModule,
+    AsyncJobsModule,
   ],
   providers: [
     {
