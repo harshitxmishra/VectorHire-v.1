@@ -2,7 +2,7 @@
 
 ## Decision and scope
 
-Phase I and consolidated T1 are LOCAL PASS and accepted. T2a is locally verified and submitted for review. C1 remains PARTIAL. Hosted staging and GitHub publication are pending. Production remains restricted and the schema freeze is in effect.
+Phase I and consolidated T1 are LOCAL PASS and accepted. T2a is accepted as LOCAL PASS. [T2b evidence](25_T2B_LOCAL_ACCEPTANCE.md) records the follow-up Turbopack and workspace HTTP investigations. C1 remains PARTIAL. Hosted staging and GitHub publication are pending. Production remains restricted and the schema freeze is in effect.
 
 The legacy directory used a broad projection containing evaluation JSON and resume references. Score sorting and filtering required the entire database result in Node.js. When the exact count exceeded PostgREST’s returned rows, Phase I correctly refused to rank the incomplete set. The new directory computes the score, ranking and count in PostgreSQL and returns a bounded projection.
 
