@@ -14,7 +14,7 @@ export type AccessDecision = { access: WorkspaceAccess } | AccessFailure;
 
 export interface WorkspaceAccessDependencies {
   identify(token: string): Promise<Identity | null>;
-  memberships(userId: string, workspaceId?: string): Promise<WorkspaceMembership[]>;
+  memberships(token: string, userId: string, workspaceId?: string): Promise<WorkspaceMembership[]>;
 }
 
 export async function authorizeWorkspace(
@@ -30,7 +30,7 @@ export async function authorizeWorkspace(
     const identity = await dependencies.identify(token);
     if (!identity) return { status: 401, message: 'A valid session is required.' };
 
-    const rows = await dependencies.memberships(identity.id, workspaceId?.toLowerCase());
+    const rows = await dependencies.memberships(token, identity.id, workspaceId?.toLowerCase());
     const workspaces = rows.filter((row) => isWorkspaceRole(row.role) && isWorkspaceId(row.id)
       && (workspaceId === undefined || row.id === workspaceId.toLowerCase()));
     if (!workspaces.length) return { status: 403, message: 'Active workspace membership is required.' };
@@ -77,12 +77,12 @@ const serverDependencies: WorkspaceAccessDependencies = {
     return { id: data.user.id, email: data.user.email ?? '' };
   },
 
-  async memberships(userId, workspaceId) {
+  async memberships(token, userId, workspaceId) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     if (!url || !key) throw new Error('Missing membership configuration');
 
-    let query = createClient(url, key, authOptions)
+    let query = createClient(url, key, { ...authOptions, accessToken: async () => token })
       .from('workspace_memberships')
       .select('workspace_id, role, workspace:workspaces!inner(name)')
       .eq('user_id', userId)

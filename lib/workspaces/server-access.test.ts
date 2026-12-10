@@ -30,7 +30,7 @@ describe('server-owned workspace access', () => {
     expect(await authorizeWorkspace(request, deps)).toMatchObject({ access: { role: 'viewer', workspaceId: requestedWorkspace } });
     expect(await authorizeWorkspace({ ...request, permission: 'recruitment:write' }, deps)).toMatchObject({ status: 403 });
     expect(await authorizeWorkspace({ ...request, permission: 'recruitment:admin' }, deps)).toMatchObject({ status: 403 });
-    expect(deps.memberships).toHaveBeenCalledWith(userId, undefined);
+    expect(deps.memberships).toHaveBeenCalledWith(request.token, userId, undefined);
   });
 
   it('requires selection for multiple memberships and rejects foreign or malformed selectors', async () => {

@@ -30,12 +30,15 @@ describe('Nest workspace HTTP contract', () => {
     const userId = '11111111-1111-4111-8111-111111111111';
     const first = '22222222-2222-4222-8222-222222222222';
     const second = '33333333-3333-4333-8333-333333333333';
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(typeof input === 'object' && 'url' in input ? input.url : String(input));
       if (url.pathname === '/auth/v1/user') {
         return Response.json({ id: userId, user_metadata: { role: 'owner' } });
       }
       if (url.pathname === '/rest/v1/workspace_memberships') {
+        const headers = new Headers(init?.headers);
+        expect(headers.get('apikey')).toBe('fixture-client');
+        expect(headers.get('authorization')).toBe('Bearer synthetic-session');
         expect(url.searchParams.get('user_id')).toBe('eq.' + userId);
         return Response.json([
           { workspace_id: first, role: 'viewer', workspace: { name: 'First fixture' } },

@@ -1,0 +1,254 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const { execFileSync, spawn } = require('node:child_process');
+
+const root = path.resolve(__dirname, '..');
+const workspaceA = '11111111-1111-4111-8111-111111111111';
+const workspaceB = '22222222-2222-4222-8222-222222222222';
+const userA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const userB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const userC = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const testTools = process.argv[2];
+if (!testTools) throw Error('Pass the directory containing isolated PostgreSQL test dependencies.');
+const packagePath = (name) => path.resolve(testTools, 'node_modules', name);
+const native = process.argv[3] === '--native-windows';
+
+async function openDatabase() {
+  if (!native) {
+    const { PGlite } = require(packagePath('@electric-sql/pglite'));
+    const { vector } = require(packagePath('@electric-sql/pglite-pgvector'));
+    const db = await PGlite.create({ extensions: { vector } });
+    return { db, close: () => db.close() };
+  }
+
+  assert.equal(process.platform, 'win32');
+  const tmp = fs.realpathSync(os.tmpdir());
+  const data = fs.mkdtempSync(path.join(tmp, 'vectorhire-t1c-pg-'));
+  assert.equal(path.dirname(data), tmp);
+  const bin = path.join(packagePath('@embedded-postgres/windows-x64'), 'native/bin');
+  const { Client } = require(packagePath('pg'));
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  const run = (exe, args) => execFileSync(path.join(bin, exe + '.exe'), args, { timeout: 40_000, stdio: 'pipe' });
+  const clients = [];
+  let postgres;
+  const close = async () => {
+    await Promise.all(clients.map((client) => client.end()));
+    if (postgres && postgres.exitCode === null) {
+      execFileSync(path.join(bin, 'pg_ctl.exe'), ['-D', data, '-m', 'fast', '-w', 'stop'], { timeout: 15_000, stdio: 'ignore' });
+    }
+    fs.rmSync(data, { recursive: true, force: true });
+  };
+
+  try {
+    run('initdb', ['-D', data, '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--no-locale']);
+    const log = fs.openSync(path.join(data, 'test.log'), 'w');
+    postgres = spawn(path.join(bin, 'postgres.exe'), ['-D', data, '-h', '127.0.0.1', '-p', String(port)], {
+      stdio: ['ignore', log, log], windowsHide: true,
+    });
+    fs.closeSync(log);
+    const connect = async () => {
+      const client = new Client({ host: '127.0.0.1', port, user: 'postgres', database: 'postgres', connectionTimeoutMillis: 1000 });
+      await client.connect();
+      clients.push(client);
+      return client;
+    };
+    let client;
+    for (let attempt = 0; attempt < 60 && !client; attempt++) {
+      try { client = await connect(); } catch (error) {
+        if (postgres.exitCode !== null || attempt === 59) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    return { db: { query: client.query.bind(client), exec: (sql) => client.query(sql) }, connect, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function main() {
+  const { db, connect, close } = await openDatabase();
+  try {
+    await db.exec(
+      "set timezone to 'UTC'; create role anon; create role authenticated; create role service_role bypassrls;" +
+      "create schema auth; create table auth.users (id uuid primary key); grant usage on schema auth to authenticated, anon;" +
+      "create function auth.jwt() returns jsonb language sql stable as $$ select nullif(current_setting('request.jwt.claims',true),'')::jsonb $$;" +
+      "create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;" +
+      "create schema storage; create table storage.buckets(id text primary key, public boolean);" +
+      "create table storage.objects(id bigint primary key, bucket_id text not null);" +
+      "insert into storage.buckets values ('documents',true),('fixture-other',true);" +
+      "insert into storage.objects values (1,'documents'),(2,'fixture-other');" +
+      "grant usage on schema storage to anon, authenticated; grant select on storage.objects to anon, authenticated;" +
+      "alter table storage.buckets enable row level security; alter table storage.objects enable row level security;" +
+      "grant select, update on storage.buckets to authenticated;" +
+      "create policy legacy_bucket_access on storage.buckets for all using (true) with check (true);" +
+      "create policy legacy_storage_read on storage.objects for select using (true);" +
+      "alter default privileges in schema public grant all on tables to anon, authenticated, service_role;" +
+      "alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;"
+    );
+    const dir = path.join(root, 'supabase/migrations');
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+    const enforcement = files.find((f) => f.endsWith('_workspace_tenant_enforcement.sql'));
+    const migration = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
+    const sql = migration(enforcement);
+    await db.exec(fs.readFileSync(path.join(root, 'supabase/master_schema.sql'), 'utf8'));
+    for (const name of files.filter((f) => f < enforcement)) {
+      let contents = migration(name);
+      // Native rehearsal uses the actual cache DDL. WASM additionally runs
+      // the complete pgvector migration, including its matching function.
+      if (native && name.startsWith('0010_')) {
+        contents = contents.slice(contents.indexOf('-- 3. AI Evaluation Cache'), contents.indexOf('-- 5. pgvector'));
+      }
+      try { await db.exec(contents); } catch (error) { throw new Error('Migration failed: ' + name, { cause: error }); }
+    }
+
+    async function fingerprint(table, id, client = db) {
+      assert(['candidates', 'job_descriptions'].includes(table));
+      const result = await client.query(
+        "select encode(sha256(convert_to((to_jsonb(row_data) - 'workspace_id')::text, 'UTF8')), 'hex') as digest from public." +
+        table + ' row_data where id = $1', [id],
+      );
+      return result.rows[0].digest;
+    }
+
+    async function assign(table, id, workspace, client = db, digest) {
+      return client.query('select workspace_internal.apply_verified_record_ownership($1,$2,$3,$4,$5) as result',
+        [table, id, workspace, 'fixture-attestation', digest ?? await fingerprint(table, id, client)]);
+    }
+
+    await db.query('insert into auth.users values ($1),($2),($3)', [userA, userB, userC]);
+    await db.query("insert into public.workspaces (id,name) values ($1,'Fixture workspace A'),($2,'Fixture workspace B')", [workspaceA, workspaceB]);
+    await db.query("insert into public.workspace_memberships (workspace_id,user_id,role) values ($1,$2,'recruiter'),($3,$4,'viewer')",
+      [workspaceA, userA, workspaceB, userB]);
+    await db.exec(
+      "insert into public.candidates(full_name,email) values ('Fixture A','a@example.test'),('Fixture B','b@example.test'),('Quarantined','q@example.test');" +
+      "insert into public.job_descriptions(title,requirements) values ('Job A','Private requirements A'),('Job B','Private requirements B'),('Race fixture','Fixture');" +
+      "insert into public.job_match_results(candidate_id,job_description_id,match_percentage,reasoning) values (1,1,90,'Preserve historical narrative');"
+    );
+    await assign('candidates', 1, workspaceA);
+    await assign('candidates', 2, workspaceB);
+    await assign('job_descriptions', 1, workspaceA);
+    await assign('job_descriptions', 2, workspaceB);
+
+    // Dependency or role drift must abort the transaction and leave the hold.
+    await db.exec('create view public.fixture_visible_candidate_view as select email from public.candidates; grant select on public.fixture_visible_candidate_view to authenticated;');
+    await assert.rejects(db.exec(sql), /exposed dependent view/);
+    await db.exec('rollback');
+    await db.exec('drop view public.fixture_visible_candidate_view; grant service_role to authenticated;');
+    await assert.rejects(db.exec(sql), /RLS-bypassing role/);
+    await db.exec('rollback');
+    await db.exec('revoke service_role from authenticated');
+    const before = (await db.query('select id, workspace_id from public.candidates order by id')).rows;
+    await db.exec(sql);
+    await db.exec(sql);
+    assert.deepEqual((await db.query('select id, workspace_id from public.candidates order by id')).rows, before);
+    const relationshipCount = await db.query("select count(*)::int as count from pg_constraint where conname like '%\\_ws\\_%\\_fk' and convalidated");
+    assert.equal(relationshipCount.rows[0].count, 12);
+    const archive = (await db.query('select reasoning, matched_skills, experience_match, education_match, recommendation, evaluated_at from public.job_match_results')).rows[0];
+    assert.deepEqual(archive, { reasoning: 'Preserve historical narrative', matched_skills: null, experience_match: null,
+      education_match: null, recommendation: null, evaluated_at: null });
+    await assert.rejects(db.exec("update public.job_match_results set recommendation = 'Partial invented output'"), { code: '23514' });
+    await db.exec("insert into public.job_match_results(candidate_id,job_description_id,match_percentage,matched_skills,experience_match,education_match,recommendation,evaluated_at) values (2,2,88,array['Fixture skill'],'Fixture experience','Fixture education','Fixture recommendation',now())");
+    assert.equal((await db.query('select recommendation from public.job_match_results where candidate_id=2')).rows[0].recommendation, 'Fixture recommendation');
+
+    async function role(roleName, user, workspace, action, anonymous = false) {
+      await db.exec('set role ' + roleName);
+      try {
+        await db.query("select set_config('request.jwt.claims',$1,false), set_config('request.headers',$2,false)",
+          [JSON.stringify({ sub: user, is_anonymous: anonymous }), JSON.stringify(workspace ? { 'x-workspace-id': workspace } : {})]);
+        await action();
+      } finally {
+        await db.exec('reset role');
+      }
+    }
+
+    const candidateIds = async () => (await db.query('select id from public.candidates order by id')).rows.map((r) => Number(r.id));
+    await role('anon', null, workspaceA, async () => {
+      await assert.rejects(candidateIds(), { code: '42501' });
+      assert.equal((await db.query('select public.workspace_data_ready() as ok')).rows[0].ok, true);
+      assert.deepEqual((await db.query('select id::int as id from storage.objects')).rows, [{ id: 2 }]);
+    });
+
+    await role('authenticated', userA, workspaceA, async () => {
+      assert.deepEqual(await candidateIds(), [1]);
+      assert.deepEqual((await db.query('select c.id::int as id from public.candidates c join public.job_descriptions j using(workspace_id)')).rows, [{ id: 1 }]);
+      assert.deepEqual((await db.query('select workspace_id from public.workspace_memberships')).rows, [{ workspace_id: workspaceA }]);
+      await assert.rejects(db.query('select email from public.candidates'), { code: '42501' });
+      await assert.rejects(db.query('select * from public.job_match_results'), { code: '42501' });
+      await assert.rejects(db.query("update public.workspace_memberships set role = 'owner'"), { code: '42501' });
+      await assert.rejects(db.query("select public.import_dataset_atomic('a','b','append','[]'::jsonb)"), { code: '42501' });
+      if (!native) await assert.rejects(db.query('select * from public.match_candidates_to_job(null::vector,0.5,1)'), { code: '42501' });
+      assert.deepEqual((await db.query('select id::int as id from storage.objects')).rows, [{ id: 2 }]);
+      assert.deepEqual((await db.query("update storage.buckets set public=true where id='documents' returning id")).rows, []);
+    });
+
+    await role('authenticated', userB, workspaceB, async () => {
+      assert.deepEqual(await candidateIds(), [2]);
+      await assert.rejects(db.query("update public.candidates set status = 'rejected' where id = 2"), { code: '42501' });
+    });
+    await role('authenticated', userB, workspaceA, async () => assert.deepEqual(await candidateIds(), []));
+    await role('authenticated', userC, workspaceA, async () => assert.deepEqual(await candidateIds(), []));
+    await role('authenticated', userA, null, async () => assert.deepEqual(await candidateIds(), []));
+    await role('authenticated', userA, 'invalid', async () => assert.deepEqual(await candidateIds(), []));
+    await role('authenticated', userA, workspaceA, async () => assert.deepEqual(await candidateIds(), []), true);
+
+    await db.query("update public.workspace_memberships set status='suspended' where user_id=$1", [userA]);
+    await role('authenticated', userA, workspaceA, async () => assert.deepEqual(await candidateIds(), []));
+    await db.query('delete from public.workspace_memberships where user_id=$1', [userA]);
+    await role('authenticated', userA, workspaceA, async () => assert.deepEqual(await candidateIds(), []));
+    await db.query("insert into public.workspace_memberships(workspace_id,user_id,role) values ($1,$2,'recruiter')", [workspaceA, userA]);
+    await db.query("update public.workspaces set status='suspended' where id=$1", [workspaceA]);
+    await role('authenticated', userA, workspaceA, async () => assert.deepEqual(await candidateIds(), []));
+    await db.query("update public.workspaces set status='active' where id=$1", [workspaceA]);
+
+    await db.exec("grant update (status) on public.candidates to authenticated");
+    await role('authenticated', userB, workspaceB, async () => {
+      assert.deepEqual((await db.query("update public.candidates set status='rejected' where id=2 returning id")).rows, []);
+    });
+    await db.exec("revoke update (status) on public.candidates from authenticated");
+    assert.equal((await db.query("select public from storage.buckets where id='documents'")).rows[0].public, false);
+    await db.exec('create table public.fixture_post_migration_default(id bigint)');
+    assert.equal((await db.query("select has_table_privilege('authenticated', 'public.fixture_post_migration_default', 'SELECT') as allowed")).rows[0].allowed, false);
+
+    await db.exec("insert into public.candidates(full_name,email) select 'Fixture', 'fixture-'||i||'@example.test' from generate_series(1,4000) i; analyze public.candidates;");
+    await role('authenticated', userA, workspaceA, async () => {
+      const plan = (await db.query('explain (costs off) select id from public.candidates where workspace_id=$1 order by id limit 20', [workspaceA])).rows;
+      assert(plan.some((line) => line['QUERY PLAN'].includes('candidates_workspace_key')));
+      console.log(plan.map((line) => line['QUERY PLAN']).join('\n'));
+    });
+
+    if (connect) {
+      const first = await connect();
+      const second = await connect();
+      const digest = await fingerprint('job_descriptions', 3);
+      await first.query('begin');
+      await assign('job_descriptions', 3, workspaceA, first, digest);
+      const pid = (await second.query('select pg_backend_pid() as pid')).rows[0].pid;
+      const pending = assign('job_descriptions', 3, workspaceB, second, digest);
+      // Observe a real second backend waiting on the transaction's row lock.
+      let observed = false;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const result = await db.query('select cardinality(pg_blocking_pids($1)) > 0 as blocked', [pid]);
+        if (result.rows[0].blocked) { observed = true; break; }
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      await first.query('rollback');
+      assert.equal((await pending).rows[0].result, 'assigned');
+      assert(observed);
+      assert.deepEqual((await db.query("select workspace_id from workspace_internal.verified_record_ownership where relation_name='job_descriptions' and record_id=3")).rows, [{ workspace_id: workspaceB }]);
+      await assert.rejects(assign('job_descriptions', 3, workspaceA, first, digest), { code: '23514' });
+      console.log('Native concurrency passed: row-lock wait observed, first transaction rolled back, second assigned, conflicting retry denied.');
+    }
+    console.log('Tenant rehearsal passed (' + (native ? 'native PostgreSQL, relational chain' : 'PGlite, full pgvector chain') + ').');
+  } finally {
+    await close();
+  }
+}
+
+main().catch((error) => { console.error(error.message, error.code ?? '', error.detail ?? '', error.cause?.message ?? ''); process.exitCode = 1; });

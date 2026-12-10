@@ -37,7 +37,8 @@ describe('workspace transport boundary', () => {
         return Response.json({ id: user, email: 'synthetic@example.test', user_metadata: { role: 'owner' } });
       }
       if (url.pathname === '/rest/v1/workspace_memberships') {
-        expect(request.headers.get('apikey')).toBe('synthetic-server');
+        expect(request.headers.get('apikey')).toBe('synthetic-client');
+        expect(request.headers.get('authorization')).toBe('Bearer fixture-session');
         expect(url.searchParams.get('user_id')).toBe('eq.' + user);
         expect(url.searchParams.get('status')).toBe('eq.active');
         expect(url.searchParams.get('workspace.status')).toBe('eq.active');

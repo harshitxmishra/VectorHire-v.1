@@ -1,3 +1,4 @@
+import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 import { Injectable, Logger } from '@nestjs/common';
 import {
   S3Client,
@@ -45,6 +46,7 @@ export class StorageService {
     body: Buffer | Uint8Array | string,
     contentType = 'application/pdf'
   ): Promise<StorageUploadResult> {
+    if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
     const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
 
     // 1. Primary: AWS S3
@@ -95,6 +97,7 @@ export class StorageService {
   }
 
   async getPresignedDownloadUrl(key: string, expiresInSeconds = 3600): Promise<string> {
+    if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
     if (this.s3Client && process.env.AWS_S3_BUCKET_NAME) {
       try {
         return await getSignedUrl(
@@ -119,6 +122,7 @@ export class StorageService {
   }
 
   async deleteDocument(key: string): Promise<void> {
+    if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
     if (this.s3Client && process.env.AWS_S3_BUCKET_NAME) {
       try {
         await this.s3Client.send(

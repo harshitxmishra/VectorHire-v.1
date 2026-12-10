@@ -20,7 +20,7 @@ async function run() {
   const { vector } = require(path.resolve(tools, 'node_modules/@electric-sql/pglite-pgvector'));
   const db = await PGlite.create({ extensions: { vector } });
   const statements = fs.readdirSync(migrations).filter((name) => name.endsWith('.sql')).sort();
-  const ownership = statements.at(-1);
+  const ownership = statements.find((name) => name.endsWith('_workspace_record_ownership.sql'));
   assert(ownership.endsWith('_workspace_record_ownership.sql'));
   const migration = (name) => fs.readFileSync(path.join(migrations, name), 'utf8');
 
@@ -59,7 +59,7 @@ async function run() {
       "alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;"
     );
     await db.exec(fs.readFileSync(path.join(root, 'supabase/master_schema.sql'), 'utf8'));
-    for (const name of statements.slice(0, -1)) {
+    for (const name of statements.filter((name) => name < ownership)) {
       try { await db.exec(migration(name)); } catch (error) {
         throw new Error('Baseline migration failed: ' + name, { cause: error });
       }

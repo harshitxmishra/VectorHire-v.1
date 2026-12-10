@@ -1,3 +1,4 @@
+import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 import {
   S3Client,
   PutObjectCommand,
@@ -44,6 +45,7 @@ export async function uploadDocument(
   body: Buffer | Uint8Array | string,
   contentType = 'application/pdf'
 ): Promise<StorageUploadResult> {
+    if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
   const s3 = getS3Client();
   const bucket = process.env.AWS_S3_BUCKET_NAME;
 
@@ -98,6 +100,7 @@ export async function uploadDocument(
 }
 
 export async function getPresignedDownloadUrl(key: string, expiresIn = 3600): Promise<string> {
+    if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
   const s3 = getS3Client();
   const bucket = process.env.AWS_S3_BUCKET_NAME;
 
@@ -125,6 +128,7 @@ export async function getPresignedDownloadUrl(key: string, expiresIn = 3600): Pr
 }
 
 export async function deleteDocument(key: string): Promise<void> {
+    if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
   const s3 = getS3Client();
   const bucket = process.env.AWS_S3_BUCKET_NAME;
 
