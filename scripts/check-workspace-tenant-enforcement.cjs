@@ -14,7 +14,7 @@ const userC = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const testTools = process.argv[2];
 if (!testTools) throw Error('Pass the directory containing isolated PostgreSQL test dependencies.');
 const packagePath = (name) => path.resolve(testTools, 'node_modules', name);
-const native = process.argv[3] === '--native-windows';
+const native = process.argv.includes('--native-windows');
 
 async function openDatabase() {
   if (!native) {
@@ -226,6 +226,107 @@ async function main() {
       assert(plan.some((line) => line['QUERY PLAN'].includes('candidates_workspace_key')));
       console.log(plan.map((line) => line['QUERY PLAN']).join('\n'));
     });
+
+
+    if (process.argv.includes('--candidate-reads')) {
+      const candidateSql = migration(files.find((name) => name.endsWith('_candidate_read_projection.sql')));
+      const evaluation = {
+        evaluationVersion: 2, score: 92, calibrated_score: 92, verdict: 'STRONG_HIRE',
+        summary: 'Synthetic evidence', recommendation: 'Synthetic review',
+        strengths: [], weaknesses: [], interviewQuestions: [],
+        debate_transcript: ['ADVOCATE', 'SKEPTIC', 'HIRING_MANAGER'].map((agent) => ({
+          agent, claim: 'Synthetic claim', evidence_citations: ['fixture.ts:L1'],
+        })),
+        claim_verification_matrix: [{ status: 'VERIFIED_IN_CODE', skill: 'Fixture skill', citation: 'fixture.ts:L1' }],
+      };
+
+      await db.query('update public.candidates set ai_score=100, ai_evaluation=$1::jsonb where id=1', [JSON.stringify(evaluation)]);
+      await db.exec(candidateSql);
+      await db.exec(candidateSql);
+      assert.deepEqual((await db.query('select validated_evaluation_score from public.candidates where id=1')).rows,
+        [{ validated_evaluation_score: 92 }]);
+      await role('service_role', null, null, async () => {
+        await db.query('update public.candidates set validated_evaluation_score=100 where id=1');
+      });
+      assert.deepEqual((await db.query('select validated_evaluation_score, ai_score::int from public.candidates where id=1')).rows,
+        [{ validated_evaluation_score: 92, ai_score: 100 }]);
+      const invalid = [
+        { ...evaluation, evaluationVersion: 1 }, { ...evaluation, score: '92' }, { ...evaluation, overall_score: null },
+        { ...evaluation, verdict: 'NO_HIRE' }, { ...evaluation, recommendation: String.fromCharCode(0x00a0) },
+        { ...evaluation, debate_transcript: [null, ...evaluation.debate_transcript.slice(1)] },
+        { ...evaluation, claim_verification_matrix: [{ status: 'MISSING', skill: 'Fixture', citation: 'Fixture' }] },
+      ];
+      for (const value of invalid) {
+        const rejected = await db.query('select workspace_internal.validated_candidate_score_v2($1::jsonb) as score', [JSON.stringify(value)]);
+        assert.equal(rejected.rows[0].score, null);
+      }
+
+      await db.query("insert into public.candidates(full_name,email,college,ai_score,ai_evaluation) " +
+        "select 'Screen Fixture '||i, 'screen-'||i||'@example.test','Fixture College',100," +
+        "case when i%2=0 then $1::jsonb else jsonb_build_object('evaluationVersion',1,'score',100) end " +
+        "from generate_series(1,1200) i", [JSON.stringify(evaluation)]);
+      await db.query("select workspace_internal.apply_verified_record_ownership('candidates',c.id,$1,'fixture-directory-batch'," +
+        "encode(sha256(convert_to((to_jsonb(c) - 'workspace_id')::text, 'UTF8')), 'hex')) " +
+        "from public.candidates c where c.email like 'screen-%'", [workspaceA]);
+
+      const baselineStart = performance.now();
+      const baseline = await db.query(
+        "select id, full_name, email, college, branch, status, test_code, test_la, created_at, ai_score, ai_evaluation " +
+        "from public.candidates where workspace_id=$1 and email like 'screen-%'", [workspaceA]);
+      assert.equal(baseline.rows.length, 1200);
+      console.log('Unbounded legacy-shaped fixture: ' + baseline.rows.length + ' rows, ' +
+        Buffer.byteLength(JSON.stringify(baseline.rows)) + ' JSON bytes, ' + (performance.now() - baselineStart).toFixed(1) + ' ms');
+      const list = async (search, page, limit, min = null) => (await db.query(
+        "select public.candidate_directory_v1(p_search=>$1,p_page=>$2,p_limit=>$3,p_min_score=>$4,p_sort=>'ai_score') as result",
+        [search, page, limit, min])).rows[0].result;
+
+      await role('authenticated', userA, workspaceA, async () => {
+        const started = performance.now();
+        const first = await list('Screen Fixture', 1, 20, 1);
+        console.log('Bounded SQL directory, warm fixture, single call: ' + (performance.now() - started).toFixed(1) + ' ms');
+        const second = await list('Screen Fixture', 2, 20, 1);
+        console.log('Bounded response: ' + first.candidates.length + ' rows, ' + Buffer.byteLength(JSON.stringify(first)) + ' JSON bytes');
+        assert.equal(first.total, 600);
+        assert.equal(second.total, 600);
+        assert.equal(first.candidates.length, 20);
+        assert(first.candidates.every((row) => row.ai_score === 92 && !('ai_evaluation' in row) && !('resume_url' in row)));
+        assert(first.candidates.at(-1).id < second.candidates[0].id);
+        const final = await list('Screen Fixture', 60, 20);
+        assert.equal(final.total, 1200);
+        assert(final.candidates.every((row) => row.ai_score === null));
+        assert.deepEqual(await list('Screen Fixture', 61, 20), { total: 1200, candidates: [] });
+        assert.deepEqual(await list('No such fixture', 1, 20), { total: 0, candidates: [] });
+        await assert.rejects(list('Screen Fixture', 1001, 20), { code: '22023' });
+        await assert.rejects(db.query('select resume_url from public.candidates where id=1'), { code: '42501' });
+        assert.deepEqual((await db.query("select id::int from public.candidates where id in (1,2,3)")).rows, [{ id: 1 }]);
+        const literals = (await db.query("select public.candidate_directory_v1(p_search=>'%') as result")).rows[0].result;
+        assert.deepEqual(literals, { total: 0, candidates: [] });
+        const bounded = (await db.query(
+          "select public.candidate_directory_v1(p_status=>'applied',p_college=>'Fixture College',p_max_score=>92) as result"
+        )).rows[0].result;
+        assert.equal(bounded.total, 600);
+
+        const query = candidateSql.split('$query$')[1]
+          .replaceAll('%1$s', 'ai_score DESC NULLS LAST, id ASC')
+          .replace(/\$([1-8])/g, (_, index) => '$' + index + '::' + ['uuid', 'text', 'text', 'text', 'integer', 'integer', 'integer', 'integer'][Number(index) - 1]);
+        const plan = (await db.query('explain (analyze, buffers) ' + query,
+          [workspaceA, 'Screen Fixture', null, null, 1, null, 20, 0])).rows.map((row) => row['QUERY PLAN']);
+        console.log('Directory RPC inner statement plan: ' + plan.join('\n'));
+        const detailPlan = (await db.query(
+          'explain (analyze, buffers) select id, full_name from public.candidates where workspace_id=$1 and id=1',
+          [workspaceA])).rows.map((row) => row['QUERY PLAN']);
+        console.log('Scoped detail plan: ' + detailPlan.join('\n'));
+      });
+      await role('authenticated', userB, workspaceB, async () => {
+        assert.deepEqual(await list('Screen Fixture', 1, 20), { total: 0, candidates: [] });
+        assert.deepEqual((await db.query("select id::int from public.candidates where id=1")).rows, []);
+      });
+      await role('authenticated', userB, workspaceA, async () => await assert.rejects(list('Screen Fixture', 1, 20), { code: '42501' }));
+      await role('anon', null, workspaceA, async () => await assert.rejects(list('Screen Fixture', 1, 20), { code: '42501' }));
+      await db.query("update public.workspace_memberships set status='suspended' where user_id=$1", [userA]);
+      await role('authenticated', userA, workspaceA, async () => await assert.rejects(list('Screen Fixture', 1, 20), { code: '42501' }));
+      console.log('Candidate read SQL passed: 1,200 assigned synthetic records, 600 eligible scores, exact counts and workspace denial.');
+    }
 
     if (connect) {
       const first = await connect();
