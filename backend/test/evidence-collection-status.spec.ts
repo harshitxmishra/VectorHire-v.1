@@ -114,4 +114,34 @@ describe('Phase E evidence collection status', () => {
       quoteBytes: 0, contextBytes: buildEvidencePromptContext([]).bytesUsed, modelRequests: 0,
     });
   });
+
+  it('compares findings only from current approved evaluations', async () => {
+    const { service } = fixture();
+    const rubricId = 'faaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const latest = vi.spyOn(service['evaluations'], 'latest').mockImplementation(async (_context, _jobId, candidateId) => {
+      const current = candidateId !== 9;
+      const state = candidateId === 7 ? 'approved' : candidateId === 8 ? 'pending_review' : 'approved';
+      return {
+        id: `${candidateId}`,
+        jobId: 11,
+        candidateId,
+        rubricId,
+        jobRevision: 1,
+        candidateRevision: 1,
+        version: 1,
+        algorithmVersion: 'extractive-v1',
+        state,
+        current,
+        createdAt: '2026-12-10T00:00:00Z',
+        context: [{ chunkId: complete.id, versionId: complete.version_id, contentHash: 'a'.repeat(64) }],
+        findings: [{ criterionKey: criterion.key, status: 'evidence_found', citations: [{ chunkId: complete.id, quote: complete.body }] }],
+      } as never;
+    });
+    const result = await service.compare(context, 11, [7, 8, 9]);
+    expect(result.candidates[0]).toMatchObject({ candidateId: 7, reviewStatus: 'approved' });
+    expect(result.candidates[0].competencies[0].citations).toEqual([{ chunkId: complete.id, quote: complete.body }]);
+    expect(result.candidates[1]).toMatchObject({ candidateId: 8, reviewStatus: 'pending_review', competencies: [] });
+    expect(result.candidates[2]).toMatchObject({ candidateId: 9, reviewStatus: 'unavailable', competencies: [] });
+    expect(latest).toHaveBeenCalledTimes(3);
+  });
 });
