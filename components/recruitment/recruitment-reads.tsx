@@ -6,6 +6,7 @@ import { Button, Field, Input, Select, Spinner, Title2, Title3, makeStyles, toke
 import { MainLayout } from '@/components/layout/main-layout';
 import { ScoreDistributionChart } from '@/components/analytics/ScoreDistributionChart';
 import { RecruitmentWriteControls } from './recruitment-write-controls';
+import { JobRubricEditor } from '@/components/evidence/job-rubric-editor';
 import { useWorkspaceRead } from '@/lib/hooks/use-workspace-read';
 import {
   RECRUITMENT_READS, type InterviewSummary, type JobDetail, type JobSummary, type ReadPage,
@@ -88,6 +89,7 @@ export function JobReadView({ id, legacyAvailable, scopedAvailable }: { id: stri
         {legacyAvailable && <Link href="?legacy=1">Open legacy fixture job</Link>}
         <p className={styles.description}>{job.requirements || 'Requirements unavailable.'}</p>
         {job.matchAvailability === 'versioned_results_required' && <p>Match rankings are unavailable pending versioned evaluations.</p>}
+        <JobRubricEditor jobId={job.id} />
       </>}
     </ReadResult>
   </MainLayout>;
