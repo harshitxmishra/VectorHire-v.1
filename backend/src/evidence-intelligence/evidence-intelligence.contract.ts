@@ -41,6 +41,7 @@ export const searchBody = z.object({
   limit: z.number().int().min(1).max(30).default(12),
 }).strict().refine(({ mode, model, queryEmbedding }) => {
   if (mode === 'lexical') return model === undefined && queryEmbedding === undefined;
+  if (!queryEmbedding) return model === MINILM_MODEL;
   return !!model && !!queryEmbedding && queryEmbedding.length === (model === MINILM_MODEL ? 384 : 768)
     && queryEmbedding.some((value) => value !== 0);
 });

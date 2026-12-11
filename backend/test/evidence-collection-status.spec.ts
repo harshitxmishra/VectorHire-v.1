@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildEvidencePromptContext } from '@/lib/evidence/prompt-context';
 import type { WorkspaceReadContext } from '../src/common/workspace-read-client';
 import { EvidenceEvaluationRepository } from '../src/evidence-evaluation/evidence-evaluation.repository';
-import { storedEvidenceHit } from '../src/evidence-intelligence/evidence-intelligence.contract';
+import { MINILM_MODEL, searchBody, storedEvidenceHit } from '../src/evidence-intelligence/evidence-intelligence.contract';
 import { EvidenceIntelligenceRepository } from '../src/evidence-intelligence/evidence-intelligence.repository';
 import { EvidenceIntelligenceService, repositoryQuestions } from '../src/evidence-intelligence/evidence-intelligence.service';
 
@@ -61,6 +61,29 @@ function fixture() {
 }
 
 describe('Phase E evidence collection status', () => {
+  it('passes a validated local query vector to hybrid retrieval and stops on provider failure', async () => {
+    const { service, search } = fixture();
+    const vector = [1, ...Array<number>(383).fill(0)];
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
+    vi.stubEnv('SUPABASE_URL', '');
+    vi.stubEnv('VECTORHIRE_LOCAL_EMBEDDING_URL', 'http://127.0.0.1:8123/embed');
+    const provider = vi.fn().mockResolvedValueOnce(Response.json({ model: MINILM_MODEL, vectors: [vector] }))
+      .mockResolvedValueOnce(Response.json({ model: 'different-version', vectors: [vector] }));
+    vi.stubGlobal('fetch', provider);
+    try {
+      const query = searchBody.parse({ query: 'PostgreSQL', mode: 'hybrid', model: MINILM_MODEL });
+      await expect(service.search(context, query)).resolves.toMatchObject({ mode: 'hybrid', model: MINILM_MODEL });
+      expect(search).toHaveBeenCalledWith(context, { ...query, queryEmbedding: vector });
+      await expect(service.search(context, query)).rejects.toThrow('Local evidence embeddings are unavailable.');
+      expect(search).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('grounds interview prompts in the exact repository commit and preserves partial status', () => {
     const revision = 'a'.repeat(40);
     const sourceCode = {

@@ -9,7 +9,8 @@ import { useAuth } from '@/lib/context/auth-context';
 import { fetchWithAuth, safeParseApiResponse } from '@/lib/utils/api-client';
 import { WORKSPACE_HEADER } from '@/lib/workspaces/access';
 import type { CandidateReadPage, CandidateSummary } from '@/lib/repositories/candidate-read-contract';
-import type { JobSummary, ReadPage } from '@/lib/repositories/recruitment-read-contract';
+import { RECRUITMENT_READS, type JobSummary, type ReadPage } from '@/lib/repositories/recruitment-read-contract';
+import { retainSelected, selectorUrl } from '@/lib/evidence/workbench-selectors';
 import { evidenceFreshness, isEvidenceSearchQueryValid, mayShowComparisonEvidence } from '@/lib/evidence/recruiter-view';
 
 type Citation = {
@@ -68,8 +69,14 @@ function freshnessLabel(citation: Citation): string {
 }
 
 export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
+  const { user, workspaceId, workspacePending } = useAuth();
+  if (workspacePending) return <MainLayout><Spinner label="Loading workspace" /></MainLayout>;
+  if (!user || !workspaceId) return <MainLayout><p>Select an active workspace in Settings.</p></MainLayout>;
+  return <ScopedWorkbench key={JSON.stringify([user.id, workspaceId, initialJobId])} workspaceId={workspaceId} initialJobId={initialJobId} />;
+}
+
+function ScopedWorkbench({ workspaceId, initialJobId }: { workspaceId: string; initialJobId?: string }) {
   const css = useStyles();
-  const { workspaceId } = useAuth();
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [candidates, setCandidates] = useState<CandidateSummary[]>([]);
   const [jobId, setJobId] = useState('');
@@ -94,38 +101,46 @@ export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
   const [interviewLoading, setInterviewLoading] = useState(false);
   const [interviewError, setInterviewError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [retrievalMode, setRetrievalMode] = useState<'lexical' | 'hybrid'>('lexical');
   const [searchResult, setSearchResult] = useState<SearchResponse | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [jobQuery, setJobQuery] = useState('');
+  const [candidateQuery, setCandidateQuery] = useState('');
+  const [filters, setFilters] = useState({ jobs: '', candidates: '' });
+  const selection = useRef<{ job?: JobSummary; candidate?: CandidateSummary; compared: CandidateSummary[] }>({ compared: [] });
 
   const selectedCandidate = useMemo(() => candidates.find((candidate) => String(candidate.id) === candidateId), [candidates, candidateId]);
 
   useEffect(() => {
-    const generation = ++contextGeneration.current;
-    viewRequest.current += 1;
-    setJobs([]); setCandidates([]); setJobId(''); setCandidateId(''); setDataWorkspace(null);
-    setDossier(null); setDossierLoading(false); setDossierError(''); setComparison(null); setComparisonSources({}); setComparisonLoading(false); setComparisonError('');
-    setInterviewPrep(null); setInterviewLoading(false); setInterviewError(''); setSearchResult(null); setSearchLoading(false); setSearchError(''); setCompareIds([]); setFocus(''); setSearchQuery('');
-    if (!workspaceId) { setDirectoryLoading(false); setDirectoryError('Select an active workspace to view recruiter intelligence.'); return () => { contextGeneration.current += 1; }; }
     const abort = new AbortController();
-    setDirectoryLoading(true); setDirectoryError('');
+    const init = { signal: abort.signal };
+    setDirectoryLoading(true);
+    setDirectoryError('');
+    const linked = !selection.current.job && initialJobId && /^[1-9][0-9]{0,15}$/.test(initialJobId)
+      ? getJson<JobSummary>(RECRUITMENT_READS + '/jobs/' + initialJobId, workspaceId, init).catch(() => undefined)
+      : Promise.resolve(undefined);
     Promise.all([
-      getJson<ReadPage<JobSummary>>('/api/v1/recruitment-reads/jobs?page=1&limit=100', workspaceId, { signal: abort.signal }),
-      getJson<CandidateReadPage>('/api/v1/candidate-directory?page=1&limit=100&sortBy=full_name&sortOrder=asc', workspaceId, { signal: abort.signal }),
-    ]).then(([jobPage, candidatePage]) => {
-      if (abort.signal.aborted || generation !== contextGeneration.current) return;
-      setJobs(jobPage.rows); setCandidates(candidatePage.candidates);
-      const initialJob = initialJobId && jobPage.rows.some((job) => String(job.id) === initialJobId) ? initialJobId : '';
-      setJobId((current) => current || initialJob || String(jobPage.rows[0]?.id ?? ''));
-      setCandidateId((current) => current || String(candidatePage.candidates[0]?.id ?? ''));
+      getJson<ReadPage<JobSummary>>(selectorUrl('jobs', filters.jobs), workspaceId, init),
+      getJson<CandidateReadPage>(selectorUrl('candidates', filters.candidates), workspaceId, init),
+      linked,
+    ]).then(([jobPage, candidatePage, linkedJob]) => {
+      if (abort.signal.aborted) return;
+      const job = selection.current.job ?? linkedJob ?? (initialJobId ? undefined : jobPage.rows[0]);
+      const candidate = selection.current.candidate ?? candidatePage.candidates[0];
+      selection.current = { ...selection.current, job, candidate };
+      setJobs(retainSelected(jobPage.rows, job ? [job] : []));
+      setCandidates(retainSelected(candidatePage.candidates, [...(candidate ? [candidate] : []), ...selection.current.compared]));
+      setJobId(job ? String(job.id) : '');
+      setCandidateId(candidate ? String(candidate.id) : '');
       setDataWorkspace(workspaceId);
     }).catch((error: unknown) => {
-      if (!abort.signal.aborted && generation === contextGeneration.current) setDirectoryError(error instanceof Error ? error.message : 'Workspace records are unavailable.');
-    }).finally(() => { if (!abort.signal.aborted && generation === contextGeneration.current) setDirectoryLoading(false); });
-    return () => { abort.abort(); if (generation === contextGeneration.current) contextGeneration.current += 1; };
-  }, [directoryAttempt, initialJobId, workspaceId]);
+      if (!abort.signal.aborted) setDirectoryError(error instanceof Error ? error.message : 'Workspace records are unavailable.');
+    }).finally(() => { if (!abort.signal.aborted) setDirectoryLoading(false); });
+    return () => abort.abort();
+  }, [directoryAttempt, filters, initialJobId, workspaceId]);
 
-  const contextReady = !!workspaceId && dataWorkspace === workspaceId && !directoryLoading && !directoryError;
+  const contextReady = dataWorkspace === workspaceId;
 
   const loadDossier = useCallback(async () => {
     if (!workspaceId || !candidateId) { setDossierError('Choose a candidate in the active workspace.'); return; }
@@ -141,6 +156,12 @@ export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
   }, [candidateId, jobId, workspaceId]);
 
   function toggleCompare(candidate: number) {
+    const record = candidates.find((item) => item.id === candidate);
+    if (!record) return;
+    const selected = selection.current.compared;
+    selection.current.compared = selected.some((item) => item.id === candidate)
+      ? selected.filter((item) => item.id !== candidate)
+      : selected.length < 6 ? [...selected, record] : selected;
     viewRequest.current += 1;
     setComparisonLoading(false); setComparisonError(''); setComparisonSources({});
     setCompareIds((current) => current.includes(candidate) ? current.filter((id) => id !== candidate)
@@ -156,12 +177,19 @@ export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
 
   function selectJob(value: string) {
     clearWorkflowResults();
+    selection.current.job = jobs.find((item) => String(item.id) === value);
     setJobId(value); setDossier(null); setDossierError(''); setComparison(null); setComparisonSources({});
     setInterviewPrep(null); setInterviewError(''); setSearchResult(null); setSearchError('');
   }
 
+  function searchSelectors(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFilters({ jobs: jobQuery, candidates: candidateQuery });
+  }
+
   function selectCandidate(value: string) {
     clearWorkflowResults();
+    selection.current.candidate = candidates.find((item) => String(item.id) === value);
     setCandidateId(value); setDossier(null); setDossierError(''); setComparison(null); setComparisonSources({});
     setInterviewPrep(null); setInterviewError(''); setSearchResult(null); setSearchError('');
   }
@@ -215,13 +243,16 @@ export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
     try {
       const result = await getJson<SearchResponse>('/api/v1/evidence-intelligence/search', workspaceId, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ query: searchQuery.trim(), ...(jobId ? { jobId: Number(jobId) } : {}), mode: 'lexical', limit: 12 }),
+        body: JSON.stringify({
+          query: searchQuery.trim(), ...(jobId ? { jobId: Number(jobId) } : {}), mode: retrievalMode, limit: 12,
+          ...(retrievalMode === 'hybrid' ? { model: 'minilm-l6-v2-offline-v1' } : {}),
+        }),
       });
-      if (result.mode !== 'lexical') throw new Error('Search returned an unexpected retrieval mode.');
+      if (result.mode !== retrievalMode) throw new Error('Search returned an unexpected retrieval mode.');
       if (generation === contextGeneration.current && request === viewRequest.current) setSearchResult(result);
     } catch (error) { if (generation === contextGeneration.current && request === viewRequest.current) setSearchError(error instanceof Error ? error.message : 'Evidence search is unavailable.'); }
     finally { if (generation === contextGeneration.current && request === viewRequest.current) setSearchLoading(false); }
-  }, [jobId, searchQuery, workspaceId]);
+  }, [jobId, retrievalMode, searchQuery, workspaceId]);
 
   return <MainLayout>
     <div className={css.page}>
@@ -229,23 +260,28 @@ export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
         <Title2 as="h1">Evidence workbench</Title2>
         <p>Review workspace-scoped evidence and versioned job criteria. Evidence supports recruiter judgment; it does not make hiring decisions.</p>
       </header>
-      <section className={css.controls} aria-label="Recruiter context">
+      <form className={css.controls} aria-label="Recruiter context search" onSubmit={searchSelectors}>
+        <Field label="Find jobs"><Input value={jobQuery} maxLength={120} onChange={(_, data) => setJobQuery(data.value)} placeholder="Search job titles" /></Field>
         <Field label="Job"><Select value={jobId} onChange={(_, data) => selectJob(data.value)} disabled={directoryLoading || !jobs.length}>
+          {!jobId && <option value="" disabled>Choose a job</option>}
           {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title}</option>)}
         </Select></Field>
+        <Field label="Find candidates"><Input value={candidateQuery} maxLength={120} onChange={(_, data) => setCandidateQuery(data.value)} placeholder="Search names or records" /></Field>
         <Field label="Candidate"><Select value={candidateId} onChange={(_, data) => selectCandidate(data.value)} disabled={directoryLoading || !candidates.length}>
           {candidates.map((candidate) => <option key={candidate.id} value={String(candidate.id)}>{candidate.full_name}</option>)}
         </Select></Field>
-      </section>
+        <Button type="submit" disabled={directoryLoading}>Search records</Button>
+      </form>
       {directoryLoading && <Spinner label="Loading jobs and candidates" />}
       {directoryError && <p role="alert">{directoryError} <Button onClick={() => setDirectoryAttempt((attempt) => attempt + 1)}>Retry workspace data</Button></p>}
-      {contextReady && (!jobs.length || !candidates.length) && <p role="status">Add a workspace job and candidate to begin. No example intelligence is shown here.</p>}
+      {contextReady && (!jobs.length || !candidates.length) && <p role="status">No matching jobs or candidates. Try a different search.</p>}
       <nav className={css.tabs} aria-label="Recruiter workflows">
         {([['job', 'Job rubric'], ['dossier', 'Candidate dossier'], ['comparison', 'Compare'], ['interview', 'Interview prep'], ['search', 'Evidence search']] as [Tab, string][]).map(([id, label]) =>
           <Button key={id} aria-pressed={tab === id} appearance={tab === id ? 'primary' : 'subtle'} onClick={() => { clearWorkflowResults(); setTab(id); }}>{label}</Button>)}
       </nav>
       {!contextReady && !directoryError && <Spinner label="Loading recruiter workbench" />}
       {contextReady && tab === 'job' && jobId && <JobRubricEditor jobId={Number(jobId)} />}
+      {contextReady && tab === 'job' && !jobId && <p role="status">{initialJobId ? 'The linked job is unavailable. Choose a job from your workspace.' : 'Choose a job to view its rubric.'}</p>}
       {contextReady && tab === 'dossier' && <section className={css.section} aria-labelledby="dossier-title">
         <Title2 as="h2" id="dossier-title">Candidate evidence dossier</Title2>
         <p>{selectedCandidate ? `${selectedCandidate.full_name} · ${jobId ? jobs.find((job) => String(job.id) === jobId)?.title ?? 'Selected job' : 'All linked jobs'}` : 'Select a candidate.'}</p>
@@ -273,7 +309,7 @@ export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
         <p>Only current approved evaluations under the selected job rubric are compared. Excerpts are not a hiring recommendation.</p>
         {!jobs.length || !candidates.length ? <p role="status">A job and candidates are required.</p> : <>
           <fieldset className={css.checkList}><legend>Select up to six candidates (choose at least two)</legend>
-            <ul className={css.evidenceList}>{candidates.slice(0, 100).map((candidate) => <li key={candidate.id}>
+            <ul className={css.evidenceList}>{candidates.map((candidate) => <li key={candidate.id}>
               <label><input type="checkbox" checked={compareIds.includes(candidate.id)} onChange={() => toggleCompare(candidate.id)} disabled={!compareIds.includes(candidate.id) && compareIds.length >= 6} /> {candidate.full_name}</label>
             </li>)}</ul>
           </fieldset>
@@ -322,7 +358,15 @@ export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
       {contextReady && tab === 'search' && <section className={css.section} aria-labelledby="search-title">
         <Title2 as="h2" id="search-title">Search candidate evidence</Title2>
         <p>Describe the experience or work evidence you want to find. Results match indexed text within this workspace and the selected job.</p>
-        <p>Retrieval mode: lexical. Semantic query interpretation is not configured in this UI.</p>
+        <Field label="Retrieval mode">
+          <Select value={retrievalMode} onChange={(_, data) => {
+            clearWorkflowResults();
+            setRetrievalMode(data.value === 'hybrid' ? 'hybrid' : 'lexical');
+          }}>
+            <option value="lexical">Text matching</option>
+            <option value="hybrid">Text and semantic matching (requires local embeddings)</option>
+          </Select>
+        </Field>
         <form className={css.searchForm} onSubmit={(event) => void searchEvidence(event)}>
           <Field label="Search phrase"><Input value={searchQuery} maxLength={1000} onChange={(_, data) => { viewRequest.current += 1; setSearchLoading(false); setSearchError(''); setSearchQuery(data.value); setSearchResult(null); }} placeholder="e.g. experience designing secure transaction systems" /></Field>
           <Button type="submit" appearance="primary" disabled={searchLoading || !isEvidenceSearchQueryValid(searchQuery)}>{searchLoading ? 'Searching…' : searchResult ? 'Search again' : 'Search evidence'}</Button>
@@ -336,6 +380,7 @@ export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
           {group.evidence.some((item) => isStale(item.citation)) && <p role="alert">Stale evidence appeared in these results. Do not rely on the affected excerpts.</p>}
           <ul className={css.evidenceList}>{group.evidence.map((item) => <li className={css.evidence} key={item.citation.chunkId}>
             <strong>{displaySource(item.citation)}{item.citation.collectionStatus === 'partial' ? ' · partial' : ''}{isStale(item.citation) ? ' · stale' : ''}</strong>
+            {searchResult.mode === 'hybrid' && <span>{item.retrieval.semanticRank === null ? 'Text match only' : 'Semantic match'}</span>}
             <p className={css.excerpt}>{item.excerpt}</p>
             <div className={css.citation}><span>Revision {item.citation.revision}</span><span>{freshnessLabel(item.citation)}</span><span>Observed {new Date(item.citation.observedAt).toLocaleString()}</span>
               {isSafeSourceUrl(item.citation.sourceRef) ? <a href={item.citation.sourceRef} target="_blank" rel="noreferrer">Open cited source</a> : <span>Source reference: {item.citation.sourceRef}</span>}

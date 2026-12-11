@@ -17,6 +17,8 @@ Run affected suites first. Full verification uses `pnpm test`, `pnpm run test:ba
 
 ## Development state
 
+- The Evidence Workbench searches jobs and candidates through the scoped APIs in batches of 20 and retains selections across searches. Local hybrid query generation optionally uses `VECTORHIRE_LOCAL_EMBEDDING_URL` (explicit-port HTTP on 127.0.0.1, fixture mode only). The endpoint accepts `{ model, inputs }` and must return `{ model, vectors }` with one 384-dimensional MiniLM vector per input. Hybrid matching requires evidence already indexed with the same model. An unavailable endpoint fails the requested search explicitly.
+
 - Phase I and consolidated T1 passed locally. Scoped T2 reads, transactional writes and dataset worker slices have local verification. The consolidated T2c–T4 foundation remains partial. Staging and production promotion are open. C1 remains partial.
 - Phase E runs locally on `codex/phase-e-evidence`. NestJS serves evidence retrieval and evaluation under the versioned workspace gateway. The existing loopback fixture hold applies, and evaluation writes and fixture intake require bearer authentication. Intake further requires `VECTORHIRE_LOCAL_EVIDENCE_INGESTION=true` and a database-owner-enabled synthetic workspace.
 - Search and dossiers label partial results. Automated preparation and direct evaluation submissions require complete stored context. The database resolves current candidate, job, rubric and evidence versions and verifies exact quotes before persisting an evaluation. Missing evidence remains explicit and review does not change candidate status.

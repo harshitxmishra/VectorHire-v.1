@@ -4,6 +4,7 @@ import { buildEvidencePromptContext } from '@/lib/evidence/prompt-context';
 import type { WorkspaceReadContext } from '../common/workspace-read-client';
 import { cite, type EvidenceHit, type EvidenceSearch } from './evidence-intelligence.contract';
 import { EvidenceIntelligenceRepository } from './evidence-intelligence.repository';
+import { embedLocally } from './local-embedding';
 
 const MAX_CRITERIA = 12;
 const DIRECTIVE_TEXT = /(?:ignore.{0,40}(?:instructions|system prompt|previous)|(?:reveal|print|override).{0,40}(?:system prompt|developer message)|(?:role|instruction)\s*:\s*(?:system|developer)|<\/?(?:system|assistant|developer)>)/i;
@@ -67,7 +68,10 @@ export class EvidenceIntelligenceService {
   }
 
   async search(context: WorkspaceReadContext, search: EvidenceSearch) {
-    const hits = await this.evidence.search(context, search);
+    const queryEmbedding = search.mode !== 'lexical' && !search.queryEmbedding
+      ? (await embedLocally([search.query]))[0]
+      : search.queryEmbedding;
+    const hits = await this.evidence.search(context, { ...search, queryEmbedding });
     // Distinct candidate groups are a navigation aid. The retrieval score
     // ranks excerpts for the query and has no hiring or evaluation semantics.
     const groups = new Map<number, ReturnType<typeof evidenceLead>[]>();
