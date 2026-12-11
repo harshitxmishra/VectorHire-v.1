@@ -45,11 +45,14 @@ const rpcBindings: Record<string, readonly Binding[]> = {
 };
 
 function connectFixtureDatabase({ db, role, userA, userB }: Fixture) {
+  const nativeFetch = fetch;
+  const embeddingEndpoint = process.env.VECTORHIRE_LOCAL_EMBEDDING_URL;
   const users: Record<string, string> = { 'Bearer pg-a': userA, 'Bearer pg-b': userB };
   // Role and JWT context must stay together on the one isolated connection.
   let queue: Promise<unknown> = Promise.resolve();
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === 'object' && 'url' in input ? input.url : String(input));
+    if (embeddingEndpoint && url.href === embeddingEndpoint) return nativeFetch(input, init);
     const headers = new Headers(init?.headers);
     expect(url.origin).toBe('http://127.0.0.1:54321');
     expect(headers.get('apikey')).toBe('phase-e-fixture-key');
@@ -161,6 +164,35 @@ describe.skipIf(!toolsPath)('Phase E database-backed Nest integration', () => {
           evidence: Array<{ citation: { chunkId: string } }>;
         }) => group.evidence.some((hit) => hit.citation.chunkId === lead.citation.chunkId));
         expect(hasLead(await semantic().expect(201))).toBe(true);
+        if (process.env.VECTORHIRE_LOCAL_EMBEDDING_URL) {
+          await intake({ candidateId: 1, jobId: 1, source, generateEmbeddings: true }).expect(201)
+            .expect(({ body }) => expect(body.created).toBe(false));
+          const hybrid = await a(api.post(intelligence + '/search')).send({
+            query: 'recruitment', candidateId: 1, jobId: 1, sourceTypes: ['source_code'],
+            mode: 'hybrid', model: 'minilm-l6-v2-offline-v1',
+          }).expect(201);
+          expect(hybrid.body.candidates[0].evidence.some((hit: { retrieval: { semanticRank: number | null } }) =>
+            hit.retrieval.semanticRank !== null)).toBe(true);
+          await intake({
+            candidateId: 1, jobId: 1, generateEmbeddings: true,
+            source: { sourceType: 'resume', sourceKey: 'fixture:resume-local', sourceRevision: 'fixture:rev-1',
+              observedAt: observedAt.toISOString(), content: 'Implemented workspace access controls and recruitment workflows.' },
+          }).expect(201);
+          const endpoint = process.env.VECTORHIRE_LOCAL_EMBEDDING_URL;
+          vi.stubEnv('VECTORHIRE_LOCAL_EMBEDDING_URL', '');
+          try {
+            await intake({
+              candidateId: 1, jobId: 1, generateEmbeddings: true,
+              source: { sourceType: 'resume', sourceKey: 'fixture:resume-local', sourceRevision: 'fixture:rev-2',
+                observedAt: new Date(observedAt.getTime() + 1000).toISOString(), content: 'This replacement must never be persisted.' },
+            }).expect(503);
+            await a(api.get(intelligence + '/candidates/1/dossier?jobId=1')).expect(200)
+              .expect(({ body }) => expect(body.evidence.some((hit: { citation: { revision: string } }) =>
+                hit.citation.revision === 'fixture:rev-1')).toBe(true));
+          } finally {
+            vi.stubEnv('VECTORHIRE_LOCAL_EMBEDDING_URL', endpoint);
+          }
+        }
         await a(api.post(intelligence + '/fixtures/embeddings/invalidate')).send({ chunkId: lead.citation.chunkId, model })
           .expect(201).expect({ invalidated: true });
         expect(hasLead(await semantic().expect(201))).toBe(false);
@@ -201,6 +233,11 @@ describe.skipIf(!toolsPath)('Phase E database-backed Nest integration', () => {
         await b(api.get(byId)).expect(404);
         await a(api.post(byId + '/reviews')).send({ decision: 'approve' }).expect(201)
           .expect(({ body }) => expect(body).toMatchObject({ state: 'approved', current: true }));
+        await a(api.get(intelligence + subject + '/match')).expect(200)
+          .expect(({ body }) => expect(body.candidates[0]).toMatchObject({ candidateId: 1, reviewStatus: 'approved' }));
+        await b(api.get(intelligence + subject + '/match')).expect(404);
+        await a(api.post(intelligence + '/candidates/1/interview-questions')).send({ jobId: 1, focus: 'recruitment' }).expect(201)
+          .expect(({ body }) => expect(body.repository[0].citation.revision).toBe(revision));
 
         const body = 'Local synthetic evidence about secure recruitment decisions.';
         const localSource = { sourceType: 'recruiter_notes', sourceKey: 'fixture:stale-review', content: body };

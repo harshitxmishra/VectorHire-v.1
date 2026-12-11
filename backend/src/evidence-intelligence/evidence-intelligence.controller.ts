@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, Get, Header, Headers, Inject, Param, Post, Query, ServiceUnavailableException, UnauthorizedException,
+  BadRequestException, Body, Controller, ForbiddenException, Get, Header, Headers, Inject, Param, Post, Query, ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { normalizeEvidenceSource } from '@/lib/evidence/source-normalization';
@@ -10,6 +10,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { entityId, evidenceModel, limitQuery, MINILM_MODEL, pathId, searchBody, storageVector } from './evidence-intelligence.contract';
 import { EvidenceIntelligenceRepository } from './evidence-intelligence.repository';
 import { EvidenceIntelligenceService } from './evidence-intelligence.service';
+import { embedLocally } from './local-embedding';
 
 const dossierQuery = z.object({ jobId: pathId.optional(), limit: limitQuery.optional() }).strict();
 const questionsInput = z.object({ focus: z.string().trim().min(2).max(320), jobId: entityId.optional() }).strict();
@@ -21,11 +22,12 @@ const ingestionBody = z.object({
   candidateId: entityId,
   jobId: entityId.optional(),
   source: z.unknown(),
+  generateEmbeddings: z.literal(true).optional(),
   embeddings: z.object({
     model: evidenceModel,
     vectors: z.array(z.array(z.number().finite().min(-10).max(10)).min(384).max(768)).min(1).max(32),
   }).strict().optional(),
-}).strict();
+}).strict().refine((input) => !(input.generateEmbeddings && input.embeddings));
 
 function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
@@ -54,18 +56,24 @@ export class EvidenceIntelligenceController {
 
   @Post('fixtures')
   @Header('Cache-Control', 'private, no-store')
-  ingest(@CurrentUser() access: WorkspaceAccess, @Headers() headers: Record<string, string | undefined>, @Body() body: unknown) {
+  async ingest(@CurrentUser() access: WorkspaceAccess, @Headers() headers: Record<string, string | undefined>, @Body() body: unknown) {
     requireLocalIntake();
+    const scope = context(access, { authorization: headers.authorization });
     const request = parse(ingestionBody, body);
+    if (request.generateEmbeddings && access.role !== 'owner' && access.role !== 'admin') {
+      throw new ForbiddenException('Embedding generation during intake requires a workspace administrator.');
+    }
     let source: ReturnType<typeof normalizeEvidenceSource>;
     try { source = normalizeEvidenceSource(request.source); }
     catch { throw new BadRequestException('Invalid fixture source provenance or content.'); }
-    const embeddings = request.embeddings;
+    const embeddings = request.generateEmbeddings
+      ? { model: MINILM_MODEL, vectors: await embedLocally(source.chunks.map((chunk) => chunk.body)) }
+      : request.embeddings;
     if (embeddings && (embeddings.vectors.length !== source.chunks.length || embeddings.vectors.some((vector) =>
       vector.length !== (embeddings.model === MINILM_MODEL ? 384 : 768) || !vector.some((value) => value !== 0)))) {
       throw new BadRequestException('Fixture embeddings do not match the source chunks and model.');
     }
-    return this.repository.ingest(context(access, { authorization: headers.authorization }), {
+    return this.repository.ingest(scope, {
       candidateId: request.candidateId, jobId: request.jobId, sourceType: source.sourceType,
       sourceKey: source.sourceKey, sourceRef: source.sourceUrl ?? source.sourceKey, revision: source.sourceRevision,
       observedAt: source.observedAt, freshUntil: source.freshUntil, embeddingModel: embeddings?.model,

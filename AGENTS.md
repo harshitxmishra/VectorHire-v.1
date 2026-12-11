@@ -17,6 +17,8 @@ Run affected suites first. Full verification uses `pnpm test`, `pnpm run test:ba
 
 ## Development state
 
+- To run offline MiniLM, use Python 3.12 with `sentence-transformers==6.3.0` and a preinstalled `sentence-transformers/all-MiniLM-L6-v2` snapshot at revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41`. Run `python scripts/local-minilm.py <snapshot-directory>` and set `VECTORHIRE_LOCAL_EMBEDDING_URL=http://127.0.0.1:8123/embed` for Nest. Approved fixture administrators can submit normalized source inputs with `generateEmbeddings: true` instead of supplying vectors. Set that same URL and `VECTORHIRE_PHASE_E_SQL_TOOLS` when running `evidence-postgres.integration.spec.ts` to exercise the real model with isolated PostgreSQL.
+
 - The Evidence Workbench searches jobs and candidates through the scoped APIs in batches of 20 and retains selections across searches. Local hybrid query generation optionally uses `VECTORHIRE_LOCAL_EMBEDDING_URL` (explicit-port HTTP on 127.0.0.1, fixture mode only). The endpoint accepts `{ model, inputs }` and must return `{ model, vectors }` with one 384-dimensional MiniLM vector per input. Hybrid matching requires evidence already indexed with the same model. An unavailable endpoint fails the requested search explicitly.
 
 - Phase I and consolidated T1 passed locally. Scoped T2 reads, transactional writes and dataset worker slices have local verification. The consolidated T2c–T4 foundation remains partial. Staging and production promotion are open. C1 remains partial.
