@@ -4,7 +4,7 @@ import type { WorkspaceReadContext } from '../src/common/workspace-read-client';
 import { EvidenceEvaluationRepository } from '../src/evidence-evaluation/evidence-evaluation.repository';
 import { storedEvidenceHit } from '../src/evidence-intelligence/evidence-intelligence.contract';
 import { EvidenceIntelligenceRepository } from '../src/evidence-intelligence/evidence-intelligence.repository';
-import { EvidenceIntelligenceService } from '../src/evidence-intelligence/evidence-intelligence.service';
+import { EvidenceIntelligenceService, repositoryQuestions } from '../src/evidence-intelligence/evidence-intelligence.service';
 
 const context: WorkspaceReadContext = {
   access: {
@@ -61,6 +61,22 @@ function fixture() {
 }
 
 describe('Phase E evidence collection status', () => {
+  it('grounds interview prompts in the exact repository commit and preserves partial status', () => {
+    const revision = 'a'.repeat(40);
+    const sourceCode = {
+      ...complete, source_type: 'source_code' as const,
+      source_ref: `https://github.com/example/project/blob/${revision}/src/db.ts`,
+      source_revision: revision, locator: 'src/db.ts:L1-L4',
+      body: 'The transaction helper commits the write after validation.',
+    };
+    const [prepared] = repositoryQuestions([sourceCode]);
+    expect(prepared.citation).toMatchObject({ revision, locator: 'src/db.ts:L1-L4', sourceRef: sourceCode.source_ref, collectionStatus: 'complete' });
+    expect(prepared.questions.length).toBeGreaterThan(0);
+    expect(repositoryQuestions([{ ...sourceCode, source_revision: 'b'.repeat(40) }])).toEqual([]);
+    const [partialPrompt] = repositoryQuestions([{ ...sourceCode, collection_status: 'partial' }]);
+    expect(partialPrompt.citation.collectionStatus).toBe('partial');
+  });
+
   it('requires valid collection status in stored retrieval results', () => {
     expect(storedEvidenceHit.safeParse(complete).success).toBe(true);
     expect(storedEvidenceHit.safeParse(partial).success).toBe(true);

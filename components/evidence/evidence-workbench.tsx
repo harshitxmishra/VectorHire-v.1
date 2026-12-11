@@ -23,6 +23,7 @@ type ComparisonResponse = {
   jobId: number; rubricId: string; rubricVersion: number; criteria: { key: string; label: string }[];
   candidates: { candidateId: number; reviewStatus: string; evaluationId?: string; competencies: { criterionKey: string; evidenceStatus: string; citations: EvaluationCitation[] }[] }[];
 };
+type InterviewResponse = { candidateId: number; repository: { citation: Citation; questions: string[] }[]; followUp: string | null };
 type Tab = 'job' | 'dossier' | 'comparison' | 'interview' | 'search';
 
 const useStyles = makeStyles({
@@ -36,6 +37,7 @@ const useStyles = makeStyles({
   comparisonGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 22rem), 1fr))', gap: tokens.spacingHorizontalM },
   citation: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS, color: tokens.colorNeutralForeground3, overflowWrap: 'anywhere', fontSize: tokens.fontSizeBase200 },
   excerpt: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 },
+  textInput: { boxSizing: 'border-box', width: '100%', minWidth: 0, padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`, border: `1px solid ${tokens.colorNeutralStroke1}`, borderRadius: tokens.borderRadiusMedium, backgroundColor: tokens.colorNeutralBackground1, color: tokens.colorNeutralForeground1, font: 'inherit' },
 });
 
 async function getJson<T>(url: string, workspaceId: string, init?: RequestInit): Promise<T> {
@@ -47,6 +49,10 @@ async function getJson<T>(url: string, workspaceId: string, init?: RequestInit):
 
 function displaySource(citation: Citation) {
   return citation.locator ? `${citation.sourceType} · ${citation.locator}` : citation.sourceType;
+}
+
+function isSafeSourceUrl(value: string): boolean {
+  try { return new URL(value).protocol === 'https:'; } catch { return false; }
 }
 
 export function EvidenceWorkbench() {
@@ -67,6 +73,10 @@ export function EvidenceWorkbench() {
   const [comparisonSources, setComparisonSources] = useState<Record<number, Record<string, Citation>>>({});
   const [comparisonLoading, setComparisonLoading] = useState(false);
   const [comparisonError, setComparisonError] = useState('');
+  const [focus, setFocus] = useState('');
+  const [interviewPrep, setInterviewPrep] = useState<InterviewResponse | null>(null);
+  const [interviewLoading, setInterviewLoading] = useState(false);
+  const [interviewError, setInterviewError] = useState('');
 
   const selectedCandidate = useMemo(() => candidates.find((candidate) => String(candidate.id) === candidateId), [candidates, candidateId]);
 
@@ -126,6 +136,20 @@ export function EvidenceWorkbench() {
     finally { setComparisonLoading(false); }
   }, [compareIds, jobId, workspaceId]);
 
+  const prepareInterview = useCallback(async () => {
+    if (!workspaceId || !candidateId || !focus.trim()) { setInterviewError('Choose a candidate and enter a competency focus.'); return; }
+    setInterviewPrep(null); setInterviewLoading(true); setInterviewError('');
+    try {
+      const result = await getJson<InterviewResponse>(`/api/v1/evidence-intelligence/candidates/${candidateId}/interview-questions`, workspaceId, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ focus: focus.trim(), ...(jobId ? { jobId: Number(jobId) } : {}) }),
+      });
+      if (result.candidateId !== Number(candidateId)) throw new Error('Interview response did not match the selected candidate.');
+      setInterviewPrep(result);
+    } catch (error) { setInterviewError(error instanceof Error ? error.message : 'Repository interview preparation is unavailable.'); }
+    finally { setInterviewLoading(false); }
+  }, [candidateId, focus, jobId, workspaceId]);
+
   return <MainLayout>
     <main className={css.page}>
       <header className={css.header}>
@@ -164,7 +188,7 @@ export function EvidenceWorkbench() {
               <span>Revision {item.citation.revision}</span><span>Observed {new Date(item.citation.observedAt).toLocaleString()}</span>
               <span>Fresh until {new Date(item.citation.freshUntil).toLocaleString()}</span>
               {item.citation.locator && <span>{item.citation.locator}</span>}
-              <a href={item.citation.sourceRef} target="_blank" rel="noreferrer">Open cited source</a>
+              {isSafeSourceUrl(item.citation.sourceRef) ? <a href={item.citation.sourceRef} target="_blank" rel="noreferrer">Open cited source</a> : <span>Source reference: {item.citation.sourceRef}</span>}
             </div>
           </li>)}</ul>
         </> : null}
@@ -202,7 +226,23 @@ export function EvidenceWorkbench() {
           </article>)}</div>
         </>}
       </section>}
-      {tab === 'interview' && <p role="status">Repository-grounded interview preparation is being connected.</p>}
+      {tab === 'interview' && <section className={css.section} aria-labelledby="interview-title">
+        <Title2 as="h2" id="interview-title">Repository-grounded interview preparation</Title2>
+        <p>Prompts are derived from authorized, commit-pinned repository excerpts. They are discussion starters, not candidate findings.</p>
+        <Field label="Competency or topic"><input className={css.textInput} value={focus} maxLength={320} onChange={(event) => { setFocus(event.target.value); setInterviewPrep(null); }} placeholder="e.g. database transaction handling" /></Field>
+        <div><Button appearance="primary" disabled={interviewLoading || !candidateId || focus.trim().length < 2} onClick={() => void prepareInterview()}>{interviewLoading ? 'Checking repository evidence…' : interviewPrep ? 'Refresh preparation' : 'Prepare interview prompts'}</Button></div>
+        {interviewLoading && <Spinner label="Looking for current pinned repository evidence" />}
+        {interviewError && <p role="alert">{interviewError} <Button onClick={() => void prepareInterview()}>Retry</Button></p>}
+        {interviewPrep?.repository.length === 0 && <p role="status">{interviewPrep.followUp ?? 'No verified repository excerpt supports this topic. No repository-specific question was generated.'}</p>}
+        {interviewPrep?.repository.some((item) => item.citation.collectionStatus === 'partial') && <p role="status">Partial repository collection: confirm the missing context before using these prompts.</p>}
+        {interviewPrep?.repository.map((entry, index) => <article className={css.evidence} key={`${entry.citation.chunkId}-${index}`}>
+          <h3>Repository excerpt {index + 1}</h3>
+          <div className={css.citation}><span>{entry.citation.locator ?? 'Code location unavailable'}</span><span>Commit {entry.citation.revision}</span><span>{entry.citation.collectionStatus} collection</span>
+            {isSafeSourceUrl(entry.citation.sourceRef) && <a href={entry.citation.sourceRef} target="_blank" rel="noreferrer">Open pinned source</a>}
+          </div>
+          <ol>{entry.questions.map((question) => <li key={question}>{question}</li>)}</ol>
+        </article>)}
+      </section>}
       {tab === 'search' && <p role="status">Workspace evidence search is being connected.</p>}
     </main>
   </MainLayout>;
