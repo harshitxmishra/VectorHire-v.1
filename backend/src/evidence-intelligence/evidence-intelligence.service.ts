@@ -127,9 +127,10 @@ export class EvidenceIntelligenceService {
     const results: EvidenceHit[][] = [];
     for (let offset = 0; offset < rubric.criteria.length; offset += 3) {
       const batch = rubric.criteria.slice(offset, offset + 3);
-      results.push(...await Promise.all(batch.map(({ query }) => this.evidence.search(
+      const retrieved = await Promise.all(batch.map(({ query }) => this.evidence.search(
         context, { query, candidateId, jobId, mode: 'lexical', limit: 3 },
-      ))));
+      )));
+      results.push(...retrieved.map((hits) => hits.filter((hit) => hit.collection_status === 'complete')));
     }
 
     const candidates = new Map(results.flat().map((hit) => [hit.id, hit]));
