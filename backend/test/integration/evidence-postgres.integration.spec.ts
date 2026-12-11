@@ -32,6 +32,7 @@ const rpcBindings: Record<string, readonly Binding[]> = {
     ['p_observed_at'], ['p_fresh_until'], ['p_chunks', 'jsonb'], ['p_model'],
   ],
   phase_e_invalidate_embedding_v1: [['p_chunk'], ['p_model']],
+  phase_e_missing_embeddings_v1: [['p_candidate'], ['p_job'], ['p_digests', 'jsonb']],
   phase_e_candidate_evidence_v1: [['p_candidate'], ['p_job'], ['p_limit']],
   phase_e_retrieve_v1: [
     ['p_query'], ['p_candidate'], ['p_job'], ['p_source_types'], ['p_mode'], ['p_model'], ['p_query_embedding'], ['p_limit'],
@@ -43,6 +44,7 @@ const rpcBindings: Record<string, readonly Binding[]> = {
   read_evidence_evaluation_v1: [['p_evaluation_id'], ['p_job_id'], ['p_candidate_id']],
   review_evidence_evaluation_v1: [['p_evaluation_id'], ['p_decision']],
 };
+rpcBindings.phase_e_ingest_indexed_v1 = rpcBindings.phase_e_ingest_v1;
 
 function connectFixtureDatabase({ db, role, userA, userB }: Fixture) {
   const nativeFetch = fetch;
@@ -165,8 +167,19 @@ describe.skipIf(!toolsPath)('Phase E database-backed Nest integration', () => {
         }) => group.evidence.some((hit) => hit.citation.chunkId === lead.citation.chunkId));
         expect(hasLead(await semantic().expect(201))).toBe(true);
         if (process.env.VECTORHIRE_LOCAL_EMBEDDING_URL) {
+          const providerCalls = () => vi.mocked(fetch).mock.calls.filter(([input]) =>
+            String(input) === process.env.VECTORHIRE_LOCAL_EMBEDDING_URL).length;
+          const initialCalls = providerCalls();
           await intake({ candidateId: 1, jobId: 1, source, generateEmbeddings: true }).expect(201)
             .expect(({ body }) => expect(body.created).toBe(false));
+          expect(providerCalls()).toBe(initialCalls + 1);
+          await intake({ candidateId: 1, jobId: 1, source, generateEmbeddings: true }).expect(201);
+          expect(providerCalls()).toBe(initialCalls + 1);
+          await a(api.post(intelligence + '/fixtures/embeddings/invalidate')).send({
+            chunkId: lead.citation.chunkId, model: 'minilm-l6-v2-offline-v1',
+          }).expect(201).expect({ invalidated: true });
+          await intake({ candidateId: 1, jobId: 1, source, generateEmbeddings: true }).expect(201);
+          expect(providerCalls()).toBe(initialCalls + 2);
           const hybrid = await a(api.post(intelligence + '/search')).send({
             query: 'recruitment', candidateId: 1, jobId: 1, sourceTypes: ['source_code'],
             mode: 'hybrid', model: 'minilm-l6-v2-offline-v1',

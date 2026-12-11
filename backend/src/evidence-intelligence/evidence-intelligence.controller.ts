@@ -2,6 +2,7 @@ import {
   BadRequestException, Body, Controller, ForbiddenException, Get, Header, Headers, Inject, Param, Post, Query, ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { normalizeEvidenceSource } from '@/lib/evidence/source-normalization';
 import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 import type { WorkspaceAccess } from '@/lib/workspaces/access';
@@ -66,19 +67,31 @@ export class EvidenceIntelligenceController {
     let source: ReturnType<typeof normalizeEvidenceSource>;
     try { source = normalizeEvidenceSource(request.source); }
     catch { throw new BadRequestException('Invalid fixture source provenance or content.'); }
-    const embeddings = request.generateEmbeddings
-      ? { model: MINILM_MODEL, vectors: await embedLocally(source.chunks.map((chunk) => chunk.body)) }
-      : request.embeddings;
+    const embeddings = request.embeddings;
     if (embeddings && (embeddings.vectors.length !== source.chunks.length || embeddings.vectors.some((vector) =>
       vector.length !== (embeddings.model === MINILM_MODEL ? 384 : 768) || !vector.some((value) => value !== 0)))) {
       throw new BadRequestException('Fixture embeddings do not match the source chunks and model.');
     }
+    const digests = source.chunks.map(({ body }) => createHash('sha256').update(body).digest('hex'));
+    const missingVectors = new Map<string, number[]>();
+    if (request.generateEmbeddings) {
+      const bodies = new Map(digests.map((digest, index) => [digest, source.chunks[index].body]));
+      const missing = await this.repository.missingEmbeddings(scope, request.candidateId, request.jobId, [...bodies.keys()]);
+      if (missing.length) {
+        const vectors = await embedLocally(missing.map((digest) => bodies.get(digest)!));
+        missing.forEach((digest, index) => missingVectors.set(digest, vectors[index]));
+      }
+    }
     return this.repository.ingest(scope, {
       candidateId: request.candidateId, jobId: request.jobId, sourceType: source.sourceType,
       sourceKey: source.sourceKey, sourceRef: source.sourceUrl ?? source.sourceKey, revision: source.sourceRevision,
-      observedAt: source.observedAt, freshUntil: source.freshUntil, embeddingModel: embeddings?.model,
+      observedAt: source.observedAt, freshUntil: source.freshUntil,
+      embeddingModel: request.generateEmbeddings ? MINILM_MODEL : embeddings?.model,
+      requireIndexed: request.generateEmbeddings,
       chunks: source.chunks.map((chunk, index) => ({
-        ...chunk, embedding: embeddings && storageVector(embeddings.vectors[index], embeddings.model),
+        ...chunk, embedding: request.generateEmbeddings
+          ? missingVectors.has(digests[index]) ? storageVector(missingVectors.get(digests[index])!, MINILM_MODEL) : undefined
+          : embeddings && storageVector(embeddings.vectors[index], embeddings.model),
       })),
     });
   }

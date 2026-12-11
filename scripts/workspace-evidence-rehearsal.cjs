@@ -26,6 +26,7 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
       [workspaceA, name, model, JSON.stringify(embedding)]);
   }
   await apply('_evidence_embedding_lifecycle.sql');
+  await apply('_evidence_embedding_preflight.sql');
   assert.deepEqual((await db.query("select model,embedding::text as vector from workspace_internal.evidence_embeddings where workspace_id=$1", [workspaceA])).rows,
     [{ model: 'fixture-hash-768-v1', vector }]);
 
@@ -68,9 +69,10 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname in ('phase_e_ingest_v1', 'phase_e_retrieve_v1',
       'phase_e_candidate_evidence_v1', 'phase_e_evidence_snapshot_v1', 'job_evidence_rubric_v1', 'phase_e_invalidate_embedding_v1',
-      'record_evidence_evaluation_v1', 'read_evidence_evaluation_v1', 'review_evidence_evaluation_v1')
+      'record_evidence_evaluation_v1', 'read_evidence_evaluation_v1', 'review_evidence_evaluation_v1',
+      'phase_e_missing_embeddings_v1', 'phase_e_ingest_indexed_v1')
   `)).rows;
-  assert.equal(grants.length, 9);
+  assert.equal(grants.length, 11);
   assert(grants.every((rpc) => !rpc.definer && !rpc.anon && rpc.authenticated && !rpc.service));
   await role('anon', null, workspaceA, async () => assert.rejects(dossier(1), { code: '42501' }));
   await role('service_role', null, workspaceA, async () => assert.rejects(dossier(1), { code: '42501' }));

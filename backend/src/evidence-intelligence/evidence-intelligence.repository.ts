@@ -22,6 +22,7 @@ export type EvidenceIngestion = {
   freshUntil: string;
   revision: string;
   embeddingModel?: string;
+  requireIndexed?: boolean;
   chunks: { body: string; chunkIndex: number; locator?: string | null; embedding?: number[] }[];
 };
 
@@ -60,8 +61,14 @@ export class EvidenceIntelligenceRepository {
     return this.query(context, 'phase_e_invalidate_embedding_v1', { p_chunk: chunkId, p_model: model }, z.boolean());
   }
 
+  missingEmbeddings(context: WorkspaceReadContext, candidateId: number, jobId: number | undefined, digests: string[]) {
+    return this.query(context, 'phase_e_missing_embeddings_v1', {
+      p_candidate: candidateId, p_job: jobId ?? null, p_digests: digests,
+    }, z.array(z.string()).max(digests.length).refine((values) => values.every((value) => digests.includes(value))));
+  }
+
   ingest(context: WorkspaceReadContext, source: EvidenceIngestion) {
-    return this.query(context, 'phase_e_ingest_v1', {
+    return this.query(context, source.requireIndexed ? 'phase_e_ingest_indexed_v1' : 'phase_e_ingest_v1', {
       p_candidate: source.candidateId, p_job: source.jobId ?? null, p_source_type: source.sourceType,
       p_source_key: source.sourceKey, p_source_ref: source.sourceRef, p_revision: source.revision,
       p_observed_at: source.observedAt, p_fresh_until: source.freshUntil, p_model: source.embeddingModel ?? null,
