@@ -85,6 +85,7 @@ export function JobReadView({ id, legacyAvailable, scopedAvailable }: { id: stri
     <ReadResult<JobDetail> url={`${RECRUITMENT_READS}/jobs/${encodeURIComponent(id)}`} loading="Loading job">
       {(job) => <>
         <Title2 as="h1">{job.title}</Title2>
+        <Link href={`/evidence-workbench?jobId=${job.id}`}>Open job evidence workbench</Link>
         {scopedAvailable && <RecruitmentWriteControls resource="jobs" recordId={job.id} />}
         {legacyAvailable && <Link href="?legacy=1">Open legacy fixture job</Link>}
         <p className={styles.description}>{job.requirements || 'Requirements unavailable.'}</p>

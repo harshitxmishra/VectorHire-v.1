@@ -25,10 +25,11 @@ export function JobRubricEditor({ jobId }: { jobId: number }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [stale, setStale] = useState(false);
 
   const load = useCallback(async () => {
     if (!workspaceId) { setLoading(false); setError('Select an active workspace to manage this rubric.'); return; }
-    setLoading(true); setError('');
+    setLoading(true); setError(''); setStale(false);
     try {
       const response = await fetchWithAuth(`/api/v1/evidence-evaluations/jobs/${jobId}/rubric`, { cache: 'no-store', headers: { [WORKSPACE_HEADER]: workspaceId } });
       const data = await safeParseApiResponse<JobEvidenceRubric | null>(response);
@@ -46,7 +47,7 @@ export function JobRubricEditor({ jobId }: { jobId: number }) {
 
   async function save() {
     if (!workspaceId || !isRubricDraftComplete(criteria)) return;
-    setSaving(true); setError(''); setNotice('');
+    setSaving(true); setError(''); setNotice(''); setStale(false);
     try {
       const response = await fetchWithAuth(`/api/v1/evidence-evaluations/jobs/${jobId}/rubric`, {
         method: 'POST', headers: { 'content-type': 'application/json', [WORKSPACE_HEADER]: workspaceId },
@@ -54,7 +55,11 @@ export function JobRubricEditor({ jobId }: { jobId: number }) {
       });
       const saved = await safeParseApiResponse<JobEvidenceRubric>(response);
       setRubric(saved); setCriteria(saved.criteria); setNotice(`Saved rubric version ${saved.version}.`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Rubric save was not confirmed.'); }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Rubric save was not confirmed.';
+      setError(message);
+      setStale(/changed|conflict|stale/i.test(message));
+    }
     finally { setSaving(false); }
   }
 
@@ -75,6 +80,7 @@ export function JobRubricEditor({ jobId }: { jobId: number }) {
         <Button disabled={criteria.length <= 1 || loading} onClick={() => setCriteria((current) => current.slice(0, -1))}>Remove last criterion</Button>
         <Button appearance="primary" disabled={saving || loading || !isRubricDraftComplete(criteria)} onClick={() => void save()}>{saving ? 'Saving…' : 'Save new version'}</Button>
       </div>
+      {stale && <p role="alert">This rubric or its source revision changed. Reload the current rubric and reconcile your edits before saving again.</p>}
       {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     </>}
   </section>;

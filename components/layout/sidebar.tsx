@@ -42,6 +42,7 @@ const useStyles = makeStyles({
     paddingLeft: '12px',
     paddingRight: '12px',
     gap: '20px',
+    '@media (max-width: 760px)': { width: '100%', minWidth: 0, height: 'auto', padding: '8px 10px', gap: '6px', borderRight: 'none', borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   },
   brandHeader: {
     display: 'flex',
@@ -104,6 +105,7 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     backgroundColor: tokens.colorNeutralBackground1,
     border: `1px solid ${tokens.colorNeutralStroke3}`,
+    '@media (max-width: 760px)': { display: 'none' },
   },
   workspaceInfo: {
     display: 'flex',
@@ -126,6 +128,7 @@ const useStyles = makeStyles({
     display: 'flex',
     flexDirection: 'column',
     gap: '2px',
+    '@media (max-width: 760px)': { flexDirection: 'row', alignItems: 'center', overflowX: 'auto', overflowY: 'hidden', whiteSpace: 'nowrap' },
   },
   navLabel: {
     fontFamily: 'var(--font-mono), "Spline Sans Mono", monospace',
@@ -137,7 +140,9 @@ const useStyles = makeStyles({
     paddingBottom: '6px',
     textTransform: 'uppercase',
     letterSpacing: '0.12em',
+    '@media (max-width: 760px)': { display: 'none' },
   },
+  spacer: { flex: 1, '@media (max-width: 760px)': { display: 'none' } },
   bottomPanel: {
     display: 'flex',
     flexDirection: 'column',
@@ -146,6 +151,7 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
     backgroundColor: tokens.colorNeutralBackground1,
     border: `1px solid ${tokens.colorNeutralStroke2}`,
+    '@media (max-width: 760px)': { display: 'none' },
   },
   bottomLabel: {
     fontSize: '12px',
@@ -229,7 +235,7 @@ export function Sidebar() {
         ))}
       </nav>
 
-      <div style={{ flex: 1 }} />
+      <div className={styles.spacer} />
 
       {/* Settings Navigation */}
       <nav className={styles.navSection}>
@@ -277,6 +283,7 @@ const useNavItemStyles = makeStyles({
       backgroundColor: tokens.colorNeutralBackground1Hover,
       color: tokens.colorNeutralForeground1,
     },
+    '@media (max-width: 760px)': { flex: '0 0 auto' },
   },
   active: {
     backgroundColor: 'var(--text-color)',

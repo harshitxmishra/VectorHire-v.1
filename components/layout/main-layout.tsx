@@ -14,6 +14,7 @@ const useStyles = makeStyles({
     width: '100vw',
     overflow: 'hidden',
     backgroundColor: tokens.colorNeutralBackground3,
+    '@media (max-width: 760px)': { flexDirection: 'column', height: '100dvh' },
   },
   main: {
     display: 'flex',
@@ -23,6 +24,7 @@ const useStyles = makeStyles({
     height: '100vh',
     overflow: 'hidden',
     backgroundColor: tokens.colorNeutralBackground3,
+    '@media (max-width: 760px)': { width: '100%', minHeight: 0, height: 'auto' },
   },
   content: {
     flex: 1,
@@ -33,6 +35,7 @@ const useStyles = makeStyles({
     paddingLeft: '24px',
     paddingRight: '24px',
     backgroundColor: tokens.colorNeutralBackground3,
+    '@media (max-width: 760px)': { padding: '16px 14px 28px' },
   },
   contentInner: {
     display: 'flex',
