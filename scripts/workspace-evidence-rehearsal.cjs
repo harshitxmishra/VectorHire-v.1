@@ -1,16 +1,33 @@
 const assert = require('node:assert/strict');
 
-async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB, files, migration }) {
-  if (process.argv.includes('--phase-e-extensions')) {
+async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB, files, migration, extensionsSchema }) {
+  if (extensionsSchema) {
     await db.exec('create schema if not exists extensions; alter extension vector set schema extensions');
   }
-  const vector = JSON.stringify([1, ...Array(767).fill(0)]);
+  const v1 = [1, ...Array(767).fill(0)];
+  const v2 = [0, 1, ...Array(766).fill(0)];
+  const vector = JSON.stringify(v1);
   await db.exec('alter default privileges in schema public grant execute on functions to anon, authenticated, service_role');
-  for (const suffix of ['_phase_e_evidence.sql', '_evidence_evaluations.sql']) {
+  async function apply(suffix) {
     const file = files.find((name) => name.endsWith(suffix));
     assert(file, 'Missing migration ' + suffix);
     try { await db.exec(migration(file)); } catch (error) { throw new Error('Evidence migration failed: ' + file, { cause: error }); }
   }
+  await apply('_phase_e_evidence.sql');
+  await apply('_evidence_evaluations.sql');
+  // Upgrade a previously written cache. Preserve valid entries and remove legacy payloads that bypassed validation.
+  for (const [name, model, embedding] of [
+    ['legacy-valid', 'fixture-hash-768-v1', v1],
+    ['legacy-out-of-range', 'fixture-hash-768-v1', [11, ...Array(767).fill(0)]],
+    ['legacy-unpadded', 'minilm-l6-v2-offline-v1', [...Array(767).fill(0), 1]],
+  ]) {
+    await db.query('insert into workspace_internal.evidence_embeddings(workspace_id,content_hash,model,embedding) ' +
+      "values($1,sha256(convert_to($2,'UTF8')),$3,workspace_internal.evidence_vector($4))",
+      [workspaceA, name, model, JSON.stringify(embedding)]);
+  }
+  await apply('_evidence_embedding_lifecycle.sql');
+  assert.deepEqual((await db.query("select model,embedding::text as vector from workspace_internal.evidence_embeddings where workspace_id=$1", [workspaceA])).rows,
+    [{ model: 'fixture-hash-768-v1', vector }]);
 
   const json = async (statement, values = []) => (await db.query(statement, values)).rows[0].result;
   const asA = (action) => role('authenticated', userA, workspaceA, action);
@@ -22,11 +39,15 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
     newer: 'Implemented PostgreSQL transaction retries.',
   };
   const ingest = ({ candidate = 1, key = 'fixture:resume', revision = 'r1', body = quotes.complete,
-    status = 'complete', age = 60, fresh = 60, sourceRef = key, sourceType = 'resume', embedding } = {}) =>
+    status = 'complete', age = 60, fresh = 60, sourceRef = key, sourceType = 'resume', embedding, model = 'fixture-hash-768-v1' } = {}) =>
     json("select public.phase_e_ingest_v1($1,null,$8,$2,$9,$3,now()-($6*interval '1 minute')," +
       "now()+($7*interval '1 minute'),$4::jsonb,$10,$5) as result",
       [candidate, key, revision, JSON.stringify([{ chunk_index: 0, body, embedding }]), status, age, fresh, sourceType, sourceRef,
-        embedding ? 'fixture-hash-768-v1' : null]);
+        embedding ? model : null]);
+  const invalidate = (chunk, model) => json('select public.phase_e_invalidate_embedding_v1($1,$2) as result', [chunk, model]);
+  const semantic = (candidate, model, embedding) => json(
+    "select public.phase_e_retrieve_v1('PostgreSQL',$1,null,null,'semantic',$2,$3,12) as result",
+    [candidate, model, JSON.stringify(embedding)]);
   const dossier = (id) => json('select public.phase_e_candidate_evidence_v1($1,null,12) as result', [id]);
   const search = (query) => json("select public.phase_e_retrieve_v1($1,null,null,null,'lexical',null,null,12) as result", [query]);
   const criteria = [{ key: 'sql', label: 'SQL', description: 'Database work', query: 'PostgreSQL' }];
@@ -46,10 +67,10 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
       has_function_privilege('service_role', p.oid, 'EXECUTE') as service
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname in ('phase_e_ingest_v1', 'phase_e_retrieve_v1',
-      'phase_e_candidate_evidence_v1', 'phase_e_evidence_snapshot_v1', 'job_evidence_rubric_v1',
+      'phase_e_candidate_evidence_v1', 'phase_e_evidence_snapshot_v1', 'job_evidence_rubric_v1', 'phase_e_invalidate_embedding_v1',
       'record_evidence_evaluation_v1', 'read_evidence_evaluation_v1', 'review_evidence_evaluation_v1')
   `)).rows;
-  assert.equal(grants.length, 8);
+  assert.equal(grants.length, 9);
   assert(grants.every((rpc) => !rpc.definer && !rpc.anon && rpc.authenticated && !rpc.service));
   await role('anon', null, workspaceA, async () => assert.rejects(dossier(1), { code: '42501' }));
   await role('service_role', null, workspaceA, async () => assert.rejects(dossier(1), { code: '42501' }));
@@ -129,7 +150,53 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
   });
   await role('authenticated', userB, workspaceA, async () => assert.rejects(search('PostgreSQL'), { code: '42501' }));
   assert.equal(await json('select status as result from public.candidates where id=1'), beforeStatus);
-  console.log('Phase E SQL passed: grants, fixture gate, tenant isolation, immutable evidence versions, citations, and stale review denial.');
+
+  const model1 = 'fixture-hash-768-v1';
+  const model2 = 'fixture-hash-768-v2';
+  const shared = { key: 'fixture:embedding-lifecycle', body: 'A PostgreSQL embedding lifecycle fixture.' };
+  let sharedA;
+  let sharedB;
+  await asA(async () => {
+    await assert.rejects(ingest({ ...shared, embedding: Array(768).fill(0) }), { code: '22023' });
+    assert(!(await dossier(1)).some((hit) => hit.source_ref === shared.key));
+    sharedA = await ingest({ ...shared, embedding: v1 });
+    assert.equal(sharedA.created, true);
+    assert.equal((await ingest({ ...shared, embedding: v1 })).created, false);
+    await ingest({ ...shared, key: 'fixture:embedding-copy', embedding: v1 });
+    await assert.rejects(ingest({ ...shared, embedding: v2 }), { code: '23505' });
+    await assert.rejects(ingest({ ...shared, model: 'minilm-l6-v2-offline-v1', embedding: [...Array(767).fill(0), 1] }), { code: '22023' });
+    await assert.rejects(semantic(1, model1, [11, ...Array(767).fill(0)]), { code: '22023' });
+    assert.deepEqual(await semantic(1, model2, v2), []);
+    await ingest({ ...shared, model: model2, embedding: v2 });
+    assert((await semantic(1, model2, v2)).some((hit) => hit.id === sharedA.chunk_ids[0]));
+  });
+  await asB(async () => {
+    sharedB = await ingest({ ...shared, candidate: 2, embedding: v2 });
+    assert.deepEqual((await semantic(2, model1, v2)).map((hit) => hit.id), sharedB.chunk_ids);
+    await assert.rejects(invalidate(sharedA.chunk_ids[0], model1), { code: 'P0002' });
+    assert.equal(await invalidate(sharedB.chunk_ids[0], model2), false);
+  });
+  const digest = "(select sha256(convert_to($2,'UTF8')))";
+  const count = (workspace) => json('select count(*)::int as result from workspace_internal.evidence_embeddings where workspace_id=$1 and content_hash=' + digest,
+    [workspace, shared.body]);
+  assert.equal(await count(workspaceA), 2);
+  assert.equal(await count(workspaceB), 1);
+  await asA(async () => {
+    assert.equal(await invalidate(sharedA.chunk_ids[0], model1), true);
+    assert.equal(await invalidate(sharedA.chunk_ids[0], model1), false);
+    assert(!(await semantic(1, model1, v1)).some((hit) => hit.source_ref === shared.key || hit.source_ref === 'fixture:embedding-copy'));
+    assert((await semantic(1, model2, v2)).some((hit) => hit.id === sharedA.chunk_ids[0]));
+    assert((await dossier(1)).some((hit) => hit.id === sharedA.chunk_ids[0]));
+    await ingest({ ...shared, embedding: v1 });
+    const next = await ingest({ ...shared, revision: 'r2', body: shared.body + ' Revised.', age: 10, embedding: v1 });
+    assert(next.current);
+    await assert.rejects(ingest({ ...shared, embedding: v1 }), { code: '40001' });
+    await assert.rejects(invalidate(sharedA.chunk_ids[0], model1), { code: 'P0002' });
+  });
+  await asB(async () => assert.deepEqual((await semantic(2, model1, v2)).map((hit) => hit.id), sharedB.chunk_ids));
+  await db.query("update public.workspace_memberships set role='recruiter' where workspace_id=$1 and user_id=$2", [workspaceB, userB]);
+  await asB(async () => assert.rejects(invalidate(sharedB.chunk_ids[0], model1), { code: '42501' }));
+  console.log('Phase E SQL passed: grants, isolation, evidence versions, citation and review integrity, and embedding lifecycle.');
 }
 
 module.exports = { rehearseEvidence };

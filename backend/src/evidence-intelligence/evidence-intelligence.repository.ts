@@ -56,6 +56,10 @@ export class EvidenceIntelligenceRepository {
     }, hits);
   }
 
+  invalidateEmbedding(context: WorkspaceReadContext, chunkId: string, model: string) {
+    return this.query(context, 'phase_e_invalidate_embedding_v1', { p_chunk: chunkId, p_model: model }, z.boolean());
+  }
+
   ingest(context: WorkspaceReadContext, source: EvidenceIngestion) {
     return this.query(context, 'phase_e_ingest_v1', {
       p_candidate: source.candidateId, p_job: source.jobId ?? null, p_source_type: source.sourceType,

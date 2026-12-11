@@ -16,6 +16,7 @@ const questionsInput = z.object({ focus: z.string().trim().min(2).max(320), jobI
 const compareInput = z.object({
   candidateIds: z.array(entityId).min(2).max(6).refine((ids) => new Set(ids).size === ids.length),
 }).strict();
+const invalidationBody = z.strictObject({ chunkId: z.uuid(), model: evidenceModel });
 const ingestionBody = z.object({
   candidateId: entityId,
   jobId: entityId.optional(),
@@ -30,6 +31,12 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
   const result = schema.safeParse(input);
   if (!result.success) throw new BadRequestException('Invalid evidence parameters.');
   return result.data;
+}
+
+function requireLocalIntake() {
+  if (!legacyOperationsAvailable() || process.env.VECTORHIRE_LOCAL_EVIDENCE_INGESTION !== 'true') {
+    throw new ServiceUnavailableException('Evidence fixture ingestion is disabled.');
+  }
 }
 
 function context(access: WorkspaceAccess | undefined, headers: Record<string, string | undefined>) {
@@ -48,9 +55,7 @@ export class EvidenceIntelligenceController {
   @Post('fixtures')
   @Header('Cache-Control', 'private, no-store')
   ingest(@CurrentUser() access: WorkspaceAccess, @Headers() headers: Record<string, string | undefined>, @Body() body: unknown) {
-    if (!legacyOperationsAvailable() || process.env.VECTORHIRE_LOCAL_EVIDENCE_INGESTION !== 'true') {
-      throw new ServiceUnavailableException('Evidence fixture ingestion is disabled.');
-    }
+    requireLocalIntake();
     const request = parse(ingestionBody, body);
     let source: ReturnType<typeof normalizeEvidenceSource>;
     try { source = normalizeEvidenceSource(request.source); }
@@ -68,6 +73,16 @@ export class EvidenceIntelligenceController {
         ...chunk, embedding: embeddings && storageVector(embeddings.vectors[index], embeddings.model),
       })),
     });
+  }
+
+  @Post('fixtures/embeddings/invalidate')
+  @Header('Cache-Control', 'private, no-store')
+  async invalidateEmbedding(@CurrentUser() access: WorkspaceAccess, @Headers('authorization') authorization: string | undefined,
+    @Body() body: unknown) {
+    requireLocalIntake();
+    const { chunkId, model } = parse(invalidationBody, body);
+    const invalidated = await this.repository.invalidateEmbedding(context(access, { authorization }), chunkId, model);
+    return { invalidated };
   }
 
   @Get('candidates/:candidateId/dossier')

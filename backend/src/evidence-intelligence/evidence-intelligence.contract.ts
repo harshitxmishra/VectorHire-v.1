@@ -2,8 +2,7 @@ import { z } from 'zod';
 
 export const EVIDENCE_TYPES = ['resume', 'github_repository', 'source_code', 'assessment', 'interview', 'recruiter_notes'] as const;
 export const MINILM_MODEL = 'minilm-l6-v2-offline-v1';
-export const FIXTURE_MODEL = 'fixture-hash-768-v1';
-export const evidenceModel = z.enum([MINILM_MODEL, FIXTURE_MODEL]);
+export const evidenceModel = z.enum([MINILM_MODEL, 'fixture-hash-768-v1', 'fixture-hash-768-v2']);
 export const entityId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const pathId = z.string().regex(/^[1-9][0-9]{0,15}$/).transform(Number).pipe(entityId);
 export const limitQuery = z.string().regex(/^[0-9]+$/).transform(Number).pipe(z.number().int().min(1).max(30));

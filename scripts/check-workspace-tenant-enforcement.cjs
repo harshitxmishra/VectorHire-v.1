@@ -11,15 +11,8 @@ const workspaceB = '22222222-2222-4222-8222-222222222222';
 const userA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const userB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const userC = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-const testTools = process.argv[2];
-if (!testTools) throw Error('Pass the directory containing isolated PostgreSQL test dependencies.');
-const packagePath = (name) => path.resolve(testTools, 'node_modules', name);
-const native = process.argv.includes('--native-windows');
-const evidence = process.argv.includes('--phase-e');
-const foundations = evidence || process.argv.includes('--foundations');
-if (evidence && native) throw Error('Phase E rehearsal requires the PGlite pgvector fixture.');
-
-async function openDatabase() {
+async function openDatabase(testTools, native) {
+  const packagePath = (name) => path.resolve(testTools, 'node_modules', name);
   if (!native) {
     const { PGlite } = require(packagePath('@electric-sql/pglite'));
     const { vector } = require(packagePath('@electric-sql/pglite-pgvector'));
@@ -75,8 +68,13 @@ async function openDatabase() {
   }
 }
 
-async function main() {
-  const { db, connect, close } = await openDatabase();
+async function rehearseWorkspace(testTools, args = [], verifyEvidence) {
+  if (!testTools) throw Error('Pass the directory containing isolated PostgreSQL test dependencies.');
+  const native = args.includes('--native-windows');
+  const evidence = args.includes('--phase-e');
+  const foundations = evidence || args.includes('--foundations');
+  if (evidence && native) throw Error('Phase E rehearsal requires the PGlite pgvector fixture.');
+  const { db, connect, close } = await openDatabase(testTools, native);
   try {
     await db.exec(
       "set timezone to 'UTC'; create role anon; create role authenticated; create role service_role bypassrls;" +
@@ -231,7 +229,7 @@ async function main() {
     });
 
 
-    if (process.argv.includes('--candidate-reads') || process.argv.includes('--domain-reads') || foundations) {
+    if (args.includes('--candidate-reads') || args.includes('--domain-reads') || foundations) {
       const candidateSql = migration(files.find((name) => name.endsWith('_candidate_read_projection.sql')));
       const evaluation = {
         evaluationVersion: 2, score: 92, calibrated_score: 92, verdict: 'STRONG_HIRE',
@@ -331,7 +329,7 @@ async function main() {
       console.log('Candidate read SQL passed: 1,200 assigned synthetic records, 600 eligible scores, exact counts and workspace denial.');
     }
 
-    if (process.argv.includes('--domain-reads') || foundations) {
+    if (args.includes('--domain-reads') || foundations) {
       const domainSql = migration(files.find((name) => name.endsWith('_workspace_domain_reads.sql')));
       await db.query("update public.workspace_memberships set status='active' where user_id=$1", [userA]);
       await db.exec(domainSql);
@@ -470,7 +468,9 @@ async function main() {
 
     if (evidence) {
       const { rehearseEvidence } = require('./workspace-evidence-rehearsal.cjs');
-      await rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB, files, migration });
+      const fixture = { db, role, userA, userB, workspaceA, workspaceB };
+      await rehearseEvidence({ ...fixture, files, migration, extensionsSchema: args.includes('--phase-e-extensions') });
+      await verifyEvidence?.(fixture);
     }
 
     if (connect) {
@@ -501,4 +501,11 @@ async function main() {
   }
 }
 
-main().catch((error) => { console.error(error.message, error.code ?? '', error.detail ?? '', error.cause?.message ?? ''); process.exitCode = 1; });
+module.exports = { rehearseWorkspace };
+
+if (require.main === module) {
+  rehearseWorkspace(process.argv[2], process.argv.slice(3)).catch((error) => {
+    console.error(error.message, error.code ?? '', error.detail ?? '', error.cause?.message ?? '');
+    process.exitCode = 1;
+  });
+}
