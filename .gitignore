@@ -11,7 +11,8 @@ __v0_jsx-dev-runtime.ts
 # Environment
 .env
 .env.local
-.env*.local
+.env.*
+!.env.example
 
 # Dependencies
 node_modules/
@@ -36,6 +37,7 @@ backend/dist/
 .DS_Store
 
 # Temporary files
+supabase/.temp/
 .tmp-design/
 generate_pdf.py
 VectorHire_Architecture_Manual.*

@@ -1,3 +1,4 @@
+import { completedEvaluation } from '../../backend/test/fixtures/evaluation';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   SupabaseCandidateRepository,
@@ -29,62 +30,62 @@ describe('SupabaseCandidateRepository', () => {
     repository = new SupabaseCandidateRepository();
   });
 
-  it('should find all candidates sorted by ai_score', async () => {
+  it('should find all candidates without ranking by the stored score', async () => {
     const mockQuery = {
       select: vi.fn().mockReturnThis(),
-      order: vi.fn().mockResolvedValue({ data: [mockCandidate], error: null }),
+      order: vi.fn().mockReturnThis(),
+      then: (resolve: (result: unknown) => void) => resolve({ data: [mockCandidate], error: null }),
     };
     (supabase.from as any).mockReturnValue(mockQuery);
 
     const result = await repository.findAll();
-    expect(result).toEqual([mockCandidate]);
+    expect(result).toMatchObject([{ id: mockCandidate.id, ai_score: null, intelligence_status: 'historical_unverified' }]);
     expect(supabase.from).toHaveBeenCalledWith('candidates');
     expect(mockQuery.select).toHaveBeenCalledWith('*');
-    expect(mockQuery.order).toHaveBeenCalledWith('ai_score', { ascending: false });
+    expect(mockQuery.order).toHaveBeenCalledWith('created_at', { ascending: false });
   });
 
-  it('should find paginated candidates with explicit projection, search, filters, and deterministic sorting', async () => {
-    const mockQuery: any = {
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      gte: vi.fn().mockReturnThis(),
-      lte: vi.fn().mockReturnThis(),
-      or: vi.fn().mockReturnThis(),
-      order: vi.fn().mockReturnThis(),
-      range: vi.fn().mockResolvedValue({
-        data: [mockCandidate],
-        count: 1,
-        error: null,
-      }),
+  function scoreQuery(count: number) {
+    const rows = [
+      { ...mockCandidate, ai_score: 100, ai_evaluation: { score: 100 } },
+      { ...mockCandidate, id: 2, ai_score: 5, ai_evaluation: completedEvaluation() },
+      { ...mockCandidate, id: 3, ai_score: 95, ai_evaluation: { ...completedEvaluation(), score: 95 } },
+    ];
+    const query = {
+      select: vi.fn().mockReturnThis(), returns: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(),
+      order: vi.fn().mockReturnThis(), range: vi.fn(), update: vi.fn(),
+      then: (resolve: (result: unknown) => void) => resolve({ data: rows, count, error: null }),
     };
-    (supabase.from as any).mockReturnValue(mockQuery);
+    vi.mocked(supabase.from).mockReturnValue(query as never);
+    return query;
+  }
 
+  it('filters and ranks by validated evaluation before slicing without rewriting historical rows', async () => {
+    const query = scoreQuery(3);
     const result = await repository.findPaginated({
-      search: 'john',
-      status: 'Screening',
-      college: 'MIT',
-      minScore: 80,
-      sortBy: 'ai_score',
-      sortOrder: 'desc',
-      page: 1,
-      limit: 20,
+      search: 'john', status: 'Screening', college: 'MIT', minScore: 80, sortBy: 'ai_score', limit: 1,
     });
+    expect(result).toMatchObject({ candidates: [{ id: 2, ai_score: 92 }], total: 1, totalPages: 1 });
+    expect(query.select).toHaveBeenCalledWith(CANDIDATE_DIRECTORY_COLUMNS, { count: 'exact' });
+    expect(query.eq).toHaveBeenCalledWith('status', 'Screening');
+    expect(query.eq).toHaveBeenCalledWith('college', 'MIT');
+    expect(query.or).toHaveBeenCalled();
+    expect(query.order).not.toHaveBeenCalledWith('ai_score', expect.anything());
+    expect(query.range).not.toHaveBeenCalled();
+    expect(query.update).not.toHaveBeenCalled();
+  });
 
-    expect(result).toEqual({
-      candidates: [mockCandidate],
-      total: 1,
-      page: 1,
-      limit: 20,
-      totalPages: 1,
-    });
-    expect(mockQuery.select).toHaveBeenCalledWith(CANDIDATE_DIRECTORY_COLUMNS, { count: 'exact' });
-    expect(mockQuery.eq).toHaveBeenCalledWith('status', 'Screening');
-    expect(mockQuery.eq).toHaveBeenCalledWith('college', 'MIT');
-    expect(mockQuery.gte).toHaveBeenCalledWith('ai_score', 80);
-    expect(mockQuery.or).toHaveBeenCalled();
-    expect(mockQuery.order).toHaveBeenCalledWith('ai_score', { ascending: false });
-    expect(mockQuery.order).toHaveBeenCalledWith('id', { ascending: true });
-    expect(mockQuery.range).toHaveBeenCalledWith(0, 19);
+  it('ranks validated candidates first and retains unknown candidates in a neutral order', async () => {
+    scoreQuery(3);
+    const result = await repository.findPaginated({ sortBy: 'ai_score' });
+    expect(result.candidates.map((candidate) => [candidate.id, candidate.ai_score]))
+      .toEqual([[2, 92], [1, null], [3, null]]);
+  });
+
+  it('fails closed when the data API returns an incomplete result set', async () => {
+    scoreQuery(4);
+    await expect(repository.findPaginated({ minScore: 80 })).rejects.toThrow('Narrow the search');
   });
 
   it('should find candidate by ID', async () => {
@@ -96,7 +97,7 @@ describe('SupabaseCandidateRepository', () => {
     (supabase.from as any).mockReturnValue(mockQuery);
 
     const result = await repository.findById(1);
-    expect(result).toEqual(mockCandidate);
+    expect(result).toMatchObject({ id: mockCandidate.id, ai_score: null, intelligence_status: 'historical_unverified' });
     expect(mockQuery.eq).toHaveBeenCalledWith('id', 1);
   });
 
@@ -108,7 +109,7 @@ describe('SupabaseCandidateRepository', () => {
     (supabase.from as any).mockReturnValue(mockQuery);
 
     const result = await repository.findByIds([1]);
-    expect(result).toEqual([mockCandidate]);
+    expect(result).toMatchObject([{ id: mockCandidate.id, ai_score: null, intelligence_status: 'historical_unverified' }]);
     expect(mockQuery.in).toHaveBeenCalledWith('id', [1]);
   });
 
@@ -121,7 +122,7 @@ describe('SupabaseCandidateRepository', () => {
     (supabase.from as any).mockReturnValue(mockQuery);
 
     const result = await repository.create({ full_name: 'John Doe', email: 'john@example.com' });
-    expect(result).toEqual(mockCandidate);
+    expect(result).toMatchObject({ id: mockCandidate.id, ai_score: null, intelligence_status: 'historical_unverified' });
   });
 
   it('should update candidate status', async () => {
@@ -182,7 +183,8 @@ describe('SupabaseCandidateRepository', () => {
   it('should throw error when database query fails', async () => {
     const mockQuery = {
       select: vi.fn().mockReturnThis(),
-      order: vi.fn().mockResolvedValue({ data: null, error: { message: 'DB connection error' } }),
+      order: vi.fn().mockReturnThis(),
+      then: (resolve: (result: unknown) => void) => resolve({ data: null, error: { message: 'DB connection error' } }),
     };
     (supabase.from as any).mockReturnValue(mockQuery);
 

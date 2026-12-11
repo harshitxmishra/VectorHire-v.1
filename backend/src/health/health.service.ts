@@ -13,30 +13,28 @@ export class HealthService {
 
   /**
    * Health check for PostgreSQL / Supabase database connectivity.
-   * Performs an isolated lightweight query (select 1 row limit 1) with a 2.0s timeout.
+   * Uses a data-free database readiness RPC with a 2.0s timeout.
    * Never throws unhandled errors or exposes sensitive database credentials.
    */
   async isDatabaseHealthy(): Promise<DatabaseHealthResult> {
     const start = Date.now();
     try {
-      const queryPromise = supabase
-        .from('candidates')
-        .select('id')
-        .limit(1);
+      const queryPromise = supabase.rpc('workspace_data_ready');
 
       const timeoutPromise = new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('Database probe timeout (2000ms)')), 2000)
       );
 
-      const { error } = await Promise.race([queryPromise, timeoutPromise]);
+      const { data, error } = await Promise.race([queryPromise, timeoutPromise]);
       const latencyMs = Date.now() - start;
 
-      if (error) {
-        this.logger.warn(`Database health check failed: ${error.message}`);
+      if (error || data !== true) {
+        const detail = error?.message ?? 'Unexpected database readiness response';
+        this.logger.warn(`Database health check failed: ${detail}`);
         return {
           status: 'unavailable',
           latencyMs,
-          error: error.message,
+          error: detail,
         };
       }
 

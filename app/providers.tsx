@@ -55,89 +55,87 @@ const vectorDarkTheme: Theme = {
   colorBrandForeground2: brand[120],
   colorBrandStroke1: brand[90],
 
-  // 5-Level Surface Hierarchy (Dark)
-  // Level 0: Base canvas
-  colorNeutralBackground3: '#080c14',
-  colorNeutralBackground3Hover: '#0b101b',
-  colorNeutralBackground3Pressed: '#0e1422',
+  // 5-Level Surface Hierarchy (Dark — Stealth Cyber #0c0d10)
+  colorNeutralBackground3: '#0c0d10',
+  colorNeutralBackground3Hover: '#101218',
+  colorNeutralBackground3Pressed: '#141720',
 
   // Level 1: App Shell (Sidebar / Navbar)
-  colorNeutralBackground2: '#0b101b',
-  colorNeutralBackground2Hover: '#0f1624',
-  colorNeutralBackground2Pressed: '#131c2d',
+  colorNeutralBackground2: '#0f1116',
+  colorNeutralBackground2Hover: '#141720',
+  colorNeutralBackground2Pressed: '#1a1e27',
 
   // Level 2: Primary Containers (Cards, Tables, Panels)
-  colorNeutralBackground1: '#101726',
-  colorNeutralBackground1Hover: '#151d2f',
-  colorNeutralBackground1Pressed: '#192439',
+  colorNeutralBackground1: '#12141a',
+  colorNeutralBackground1Hover: '#171a22',
+  colorNeutralBackground1Pressed: '#1c202a',
 
   // Level 3: Elevated Surfaces (Drawers, Popovers, Dialogs)
-  colorNeutralBackground4: '#151d2f',
-  colorNeutralBackground4Hover: '#1a243a',
-  colorNeutralBackground4Pressed: '#202c46',
-  colorNeutralBackground5: '#1e2a44',
+  colorNeutralBackground4: '#1a1e27',
+  colorNeutralBackground4Hover: '#20242f',
+  colorNeutralBackground4Pressed: '#262b38',
+  colorNeutralBackground5: '#20242f',
 
   // Foreground / Typography Hierarchy
-  colorNeutralForeground1: '#f8fafc',
+  colorNeutralForeground1: '#f4f4f6',
   colorNeutralForeground2: '#cbd5e1',
-  colorNeutralForeground3: '#94a3b8',
-  colorNeutralForeground4: '#64748b',
+  colorNeutralForeground3: '#8b92a0',
+  colorNeutralForeground4: '#585e6d',
   colorNeutralForegroundDisabled: '#475569',
 
   // Crisp Strokes / Borders
-  colorNeutralStroke1: '#26334a',
-  colorNeutralStroke2: '#1b2436',
-  colorNeutralStroke3: '#131a28',
-  colorNeutralStrokeAccessible: '#3b4c6b',
+  colorNeutralStroke1: '#2a303f',
+  colorNeutralStroke2: '#20242f',
+  colorNeutralStroke3: '#161922',
+  colorNeutralStrokeAccessible: '#475569',
 
   // Subtle Ambient Shadows
-  colorNeutralShadowAmbient: 'rgba(0, 0, 0, 0.4)',
-  colorNeutralShadowKey: 'rgba(0, 0, 0, 0.6)',
+  colorNeutralShadowAmbient: 'rgba(0, 0, 0, 0.45)',
+  colorNeutralShadowKey: 'rgba(0, 0, 0, 0.65)',
 };
 
 const vectorLightTheme: Theme = {
   ...createLightTheme(brand),
-  colorBrandBackground: brand[80],
-  colorBrandBackgroundHover: brand[70],
-  colorBrandBackgroundPressed: brand[90],
-  colorBrandForeground1: brand[80],
-  colorBrandForeground2: brand[70],
-  colorBrandStroke1: brand[90],
+  colorBrandBackground: '#101010',
+  colorBrandBackgroundHover: '#262626',
+  colorBrandBackgroundPressed: '#000000',
+  colorBrandForeground1: '#101010',
+  colorBrandForeground2: '#3f3f46',
+  colorBrandStroke1: '#101010',
 
-  // 5-Level Surface Hierarchy (Light)
-  // Level 0: Base canvas
-  colorNeutralBackground3: '#f8fafc',
-  colorNeutralBackground3Hover: '#f1f5f9',
-  colorNeutralBackground3Pressed: '#e2e8f0',
+  // 5-Level Surface Hierarchy (Light — Editorial #f7f7f7)
+  colorNeutralBackground3: '#f7f7f7',
+  colorNeutralBackground3Hover: '#eeeeee',
+  colorNeutralBackground3Pressed: '#e2e2e2',
 
   // Level 1: App Shell (Sidebar / Navbar)
   colorNeutralBackground2: '#ffffff',
-  colorNeutralBackground2Hover: '#f8fafc',
-  colorNeutralBackground2Pressed: '#f1f5f9',
+  colorNeutralBackground2Hover: '#f7f7f7',
+  colorNeutralBackground2Pressed: '#eeeeee',
 
   // Level 2: Primary Containers (Cards, Tables, Panels)
   colorNeutralBackground1: '#ffffff',
-  colorNeutralBackground1Hover: '#f8fafc',
-  colorNeutralBackground1Pressed: '#f1f5f9',
+  colorNeutralBackground1Hover: '#fafafa',
+  colorNeutralBackground1Pressed: '#f1f1f1',
 
   // Level 3: Elevated Surfaces (Drawers, Popovers, Dialogs)
-  colorNeutralBackground4: '#f1f5f9',
-  colorNeutralBackground4Hover: '#e2e8f0',
-  colorNeutralBackground4Pressed: '#cbd5e1',
-  colorNeutralBackground5: '#e2e8f0',
+  colorNeutralBackground4: '#eeeeee',
+  colorNeutralBackground4Hover: '#e2e2e2',
+  colorNeutralBackground4Pressed: '#d4d4d4',
+  colorNeutralBackground5: '#e2e2e2',
 
   // Foreground / Typography Hierarchy
-  colorNeutralForeground1: '#0f172a',
-  colorNeutralForeground2: '#334155',
-  colorNeutralForeground3: '#64748b',
-  colorNeutralForeground4: '#94a3b8',
-  colorNeutralForegroundDisabled: '#cbd5e1',
+  colorNeutralForeground1: '#101010',
+  colorNeutralForeground2: '#3f3f46',
+  colorNeutralForeground3: '#686868',
+  colorNeutralForeground4: '#9e9e9e',
+  colorNeutralForegroundDisabled: '#c4c4c4',
 
   // Crisp Strokes / Borders
-  colorNeutralStroke1: '#cbd5e1',
-  colorNeutralStroke2: '#e2e8f0',
-  colorNeutralStroke3: '#f1f5f9',
-  colorNeutralStrokeAccessible: '#94a3b8',
+  colorNeutralStroke1: '#d4d4d4',
+  colorNeutralStroke2: '#e2e2e2',
+  colorNeutralStroke3: '#eeeeee',
+  colorNeutralStrokeAccessible: '#9e9e9e',
 
   // Subtle Ambient Shadows
   colorNeutralShadowAmbient: 'rgba(15, 23, 42, 0.04)',
@@ -153,14 +151,18 @@ export function Providers({ children }: { children: React.ReactNode }) {
       const saved = localStorage.getItem('vectorhire_theme_mode') as ThemeMode | null
       if (saved === 'light' || saved === 'dark') {
         setModeState(saved)
+        document.documentElement.classList.toggle('dark', saved === 'dark')
+      } else {
+        document.documentElement.classList.add('dark')
       }
     } catch {
-      // Ignore localStorage errors in restricted contexts
+      document.documentElement.classList.add('dark')
     }
   }, [])
 
   const setMode = React.useCallback((newMode: ThemeMode) => {
     setModeState(newMode)
+    document.documentElement.classList.toggle('dark', newMode === 'dark')
     try {
       localStorage.setItem('vectorhire_theme_mode', newMode)
     } catch {
@@ -181,8 +183,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
               theme={mode === 'light' ? vectorLightTheme : vectorDarkTheme}
               id="__fluent-root"
               style={{
-                backgroundColor: mode === 'light' ? '#f8fafc' : '#080c14',
-                color: mode === 'light' ? '#0f172a' : '#f8fafc',
+                backgroundColor: mode === 'light' ? '#f7f7f7' : '#0c0d10',
+                color: mode === 'light' ? '#101010' : '#f4f4f6',
                 minHeight: '100vh',
               }}
             >

@@ -178,6 +178,13 @@ describe('SupabaseDatasetRepository', () => {
     ).rejects.toThrow('Database error during atomic dataset import: check constraint violation: invalid status');
   });
 
+  it('never deletes or inserts through legacy tables when the atomic RPC is unavailable', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: null, error: { message: 'function does not exist' } } as never);
+    await expect(repository.importAtomic({ dataset_name: 'fixture.csv', uploaded_by: null, mode: 'replace', candidates: [mockCandidate] }))
+      .rejects.toThrow('Database error during atomic dataset import');
+    expect(supabase.from).not.toHaveBeenCalled();
+  });
+
   it('should throw error when database query fails', async () => {
     const mockQuery = {
       select: vi.fn().mockReturnThis(),

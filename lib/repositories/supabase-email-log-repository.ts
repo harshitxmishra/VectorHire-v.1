@@ -27,30 +27,36 @@ export class SupabaseEmailLogRepository implements EmailLogRepository {
   }
 
   async markAsSent(id: number, sentAt?: string): Promise<void> {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('email_logs')
       .update({
         status: 'sent',
         sent_at: sentAt ?? new Date().toISOString(),
       })
-      .eq('id', id);
+      .eq('id', id)
+      .eq('status', 'pending')
+      .select('id')
+      .single();
 
-    if (error) {
-      throw new Error(`Database error marking email log ${id} as sent: ${error.message}`);
+    if (error || !data) {
+      throw new Error(`Database error marking email log ${id} as sent: ${error?.message ?? 'No update confirmed'}`);
     }
   }
 
   async markAsFailed(id: number, errorMessage: string): Promise<void> {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('email_logs')
       .update({
         status: 'failed',
         error_message: errorMessage,
       })
-      .eq('id', id);
+      .eq('id', id)
+      .eq('status', 'pending')
+      .select('id')
+      .single();
 
-    if (error) {
-      throw new Error(`Database error marking email log ${id} as failed: ${error.message}`);
+    if (error || !data) {
+      throw new Error(`Database error marking email log ${id} as failed: ${error?.message ?? 'No update confirmed'}`);
     }
   }
 

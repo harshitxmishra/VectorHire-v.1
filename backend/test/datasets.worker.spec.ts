@@ -7,6 +7,11 @@ import * as stagingUtil from '../src/datasets/dataset-staging.util';
 import { Job } from 'bullmq';
 
 // Mock redis client creation so tests do not attempt network connections
+vi.mock('../src/queue/legacy-queue-policy', async (original) => ({
+  ...await original<typeof import('../src/queue/legacy-queue-policy')>(),
+  legacyQueuesAvailable: () => true,
+}));
+
 vi.mock('../src/queue/redis.config', () => ({
   createRedisClient: vi.fn(() => ({
     status: 'ready',

@@ -1,6 +1,1 @@
-export interface AuthUser {
-  id: string;
-  email: string;
-  role: string;
-  isDemo: boolean;
-}
+export type { WorkspaceAccess as AuthUser } from '@/lib/workspaces/access';

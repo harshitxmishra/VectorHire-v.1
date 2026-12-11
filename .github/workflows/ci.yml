@@ -6,6 +6,7 @@ on:
       - main
       - master
       - 'feat/**'
+      - 'codex/**'
   pull_request:
     branches:
       - main
@@ -25,22 +26,23 @@ jobs:
     timeout-minutes: 15
 
     env:
-      NEXT_PUBLIC_SUPABASE_URL: "https://placeholder-project.supabase.co"
+      NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:1"
       NEXT_PUBLIC_SUPABASE_ANON_KEY: "placeholder-anon-key"
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "placeholder-anon-key"
-      SUPABASE_URL: "https://placeholder-project.supabase.co"
-      SUPABASE_SERVICE_ROLE_KEY: "placeholder-service-role-key"
+      SUPABASE_URL: "http://127.0.0.1:1"
       REDIS_URL: "redis://127.0.0.1:6379"
       OFFER_SIGNING_SECRET: "test-signing-secret"
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 11
+          version: 11.25.0
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -49,13 +51,15 @@ jobs:
           cache: 'pnpm'
 
       - name: Install root dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Install backend dependencies
         run: npm --prefix backend ci
 
       - name: Root TypeScript typecheck
-        run: pnpm exec tsc --noEmit
+        run: |
+          pnpm exec next typegen
+          pnpm exec tsc --noEmit
 
       - name: Backend TypeScript typecheck & build
         run: pnpm run build:backend
@@ -66,10 +70,19 @@ jobs:
       - name: Run backend unit tests (Vitest)
         run: pnpm run test:backend
 
-      - name: Run integration tests (Vitest)
-        run: pnpm run test:integration
+      - name: Rehearse workspace migrations with synthetic data
+        run: |
+          npm install --prefix "$RUNNER_TEMP/vectorhire-pg-tools" --save-exact @electric-sql/pglite@0.6.3 @electric-sql/pglite-pgvector@0.1.3
+          node scripts/check-workspace-migration.cjs "$RUNNER_TEMP/vectorhire-pg-tools"
+          node scripts/check-workspace-record-ownership.cjs "$RUNNER_TEMP/vectorhire-pg-tools"
+          node scripts/check-workspace-tenant-enforcement.cjs "$RUNNER_TEMP/vectorhire-pg-tools" --candidate-reads --domain-reads --foundations
 
       - name: Build Next.js production bundle
         run: pnpm run build
         env:
           NODE_ENV: production
+
+  infrastructure:
+    name: Infrastructure
+    needs: validate
+    uses: ./.github/workflows/ci-cd.yml

@@ -1,3 +1,5 @@
+import { LEGACY_FIXTURE_QUEUE_PREFIX, legacyQueuesAvailable } from '../legacy-queue-policy';
+import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import {
   Injectable,
   Logger,
@@ -30,6 +32,7 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
   ) {}
 
   onModuleInit() {
+    if (!legacyQueuesAvailable()) return;
     this.redisClient = createRedisClient();
 
     this.worker = new Worker<AiEvaluationJobData, AiEvaluationJobResult>(
@@ -39,6 +42,7 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
       },
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         concurrency: 5,
       }
     );
@@ -71,6 +75,7 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
     try {
       // Delegate execution to the existing domain/AI service layer
       const evalResult = await this.aiService.evaluateCandidate(job.data);
+      if (!isCurrentEvaluation(evalResult)) throw new Error('Evaluation incomplete.');
       const durationMs = Date.now() - startTime;
 
       this.structuredLogger.logJobCompleted({
@@ -85,16 +90,7 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
 
       return {
         candidateId,
-        score: evalResult.score,
-        summary: evalResult.summary,
-        strengths: evalResult.strengths,
-        weaknesses: evalResult.weaknesses,
-        recommendation: evalResult.recommendation,
-        interviewQuestions: evalResult.interviewQuestions,
-        verdict: evalResult.verdict,
-        calibrated_score: evalResult.calibrated_score ?? evalResult.score,
-        debate_transcript: evalResult.debate_transcript,
-        claim_verification_matrix: evalResult.claim_verification_matrix,
+        ...evalResult,
         correlationId,
         processedAt: new Date().toISOString(),
       };

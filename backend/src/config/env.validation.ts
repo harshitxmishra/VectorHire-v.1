@@ -19,7 +19,7 @@ export const envSchema = z
       .url('NEXT_PUBLIC_SUPABASE_URL must be a valid URL'),
     SUPABASE_SERVICE_ROLE_KEY: z
       .string({ message: 'SUPABASE_SERVICE_ROLE_KEY is required' })
-      .min(1, 'SUPABASE_SERVICE_ROLE_KEY cannot be empty'),
+      .optional(),
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().optional(),
     NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().optional(),
 

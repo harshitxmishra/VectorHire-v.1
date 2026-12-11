@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase/client';
 import { Candidate, PipelineStage } from '@/lib/types';
+import { projectCandidateIntelligence } from '@/lib/services/candidate-intelligence';
 import {
   CandidateRepository,
   CandidateFilters,
@@ -10,10 +11,10 @@ import {
 } from './candidate-repository';
 
 export const CANDIDATE_DIRECTORY_COLUMNS =
-  'id, full_name, email, college, branch, status, ai_score, test_code, test_la, resume_url, github, created_at';
+  'id, full_name, email, college, branch, status, ai_score, ai_evaluation, ai_evaluated_at, github_last_analyzed, test_code, test_la, resume_url, github, created_at';
 
 const ALLOWED_SORTS: Record<CandidateSortField, string> = {
-  ai_score: 'ai_score',
+  ai_score: 'id',
   created_at: 'created_at',
   full_name: 'full_name',
   test_code: 'test_code',
@@ -22,22 +23,21 @@ const ALLOWED_SORTS: Record<CandidateSortField, string> = {
 
 export class SupabaseCandidateRepository implements CandidateRepository {
   async findAll(filters?: CandidateFilters): Promise<Candidate[]> {
+    if (filters?.minScore !== undefined || filters?.maxScore !== undefined || filters?.sortBy === 'ai_score') {
+      const result = await this.findPaginated(filters);
+      return result.candidates;
+    }
+
     let query = supabase
       .from('candidates')
       .select('*')
-      .order('ai_score', { ascending: false });
+      .order('created_at', { ascending: false }).order('id', { ascending: true });
 
     if (filters?.status) {
       query = query.eq('status', filters.status);
     }
     if (filters?.college) {
       query = query.eq('college', filters.college);
-    }
-    if (filters?.minScore !== undefined) {
-      query = query.gte('ai_score', filters.minScore);
-    }
-    if (filters?.maxScore !== undefined) {
-      query = query.lte('ai_score', filters.maxScore);
     }
     if (filters?.search) {
       query = query.or(
@@ -55,7 +55,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     if (error) {
       throw new Error(`Database error fetching candidates: ${error.message}`);
     }
-    return data ?? [];
+    return (data ?? []).map(projectCandidateIntelligence);
   }
 
   async findPaginated(filters?: CandidateFilters): Promise<PaginatedCandidates> {
@@ -73,12 +73,6 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     if (filters?.college && filters.college !== 'all') {
       query = query.eq('college', filters.college);
     }
-    if (filters?.minScore !== undefined && filters.minScore > 0) {
-      query = query.gte('ai_score', filters.minScore);
-    }
-    if (filters?.maxScore !== undefined) {
-      query = query.lte('ai_score', filters.maxScore);
-    }
     if (filters?.search && filters.search.trim()) {
       const s = filters.search.trim();
       query = query.or(
@@ -90,7 +84,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     const sortField =
       filters?.sortBy && ALLOWED_SORTS[filters.sortBy]
         ? ALLOWED_SORTS[filters.sortBy]
-        : 'ai_score';
+        : 'created_at';
     const isAsc = filters?.sortOrder === 'asc';
 
     query = query.order(sortField, { ascending: isAsc });
@@ -100,10 +94,38 @@ export class SupabaseCandidateRepository implements CandidateRepository {
       query = query.order('id', { ascending: true });
     }
 
-    // Range slicing
+    if (filters?.sortBy === 'ai_score' || filters?.minScore !== undefined || filters?.maxScore !== undefined) {
+      // Validate before ranking or filtering. Refuse to return a misleading top page if the API clips the scan.
+      const { data, count, error } = await query.returns<Candidate[]>();
+      if (error || count == null || count !== data?.length) {
+        throw new Error('Validated score filtering is unavailable for this candidate set. Narrow the search first.');
+      }
+      const candidates = data.map(projectCandidateIntelligence).filter(({ ai_score }) => {
+        if (filters.minScore === undefined && filters.maxScore === undefined) return true;
+        return ai_score !== null && (filters.minScore === undefined || ai_score >= filters.minScore)
+          && (filters.maxScore === undefined || ai_score <= filters.maxScore);
+      });
+      if (filters.sortBy === 'ai_score') {
+        candidates.sort((a, b) => {
+          if (a.ai_score === null && b.ai_score === null) return a.id - b.id;
+          if (a.ai_score === null) return 1;
+          if (b.ai_score === null) return -1;
+          const scoreOrder = isAsc ? a.ai_score - b.ai_score : b.ai_score - a.ai_score;
+          return scoreOrder || a.id - b.id;
+        });
+      }
+      return {
+        candidates: candidates.slice(offset, offset + limit),
+        total: candidates.length,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(candidates.length / limit)),
+      };
+    }
+
     query = query.range(offset, offset + limit - 1);
 
-    const { data, count, error } = await query;
+    const { data, count, error } = await query.returns<Candidate[]>();
     if (error) {
       throw new Error(`Database error fetching paginated candidates: ${error.message}`);
     }
@@ -112,7 +134,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     const totalPages = Math.ceil(total / limit) || 1;
 
     return {
-      candidates: (data as Candidate[]) ?? [],
+      candidates: (data ?? []).map(projectCandidateIntelligence),
       total,
       page,
       limit,
@@ -130,7 +152,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     if (error) {
       throw new Error(`Database error fetching candidate ${id}: ${error.message}`);
     }
-    return data;
+    return data ? projectCandidateIntelligence(data) : null;
   }
 
   async findByIds(ids: number[]): Promise<Candidate[]> {
@@ -144,7 +166,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     if (error) {
       throw new Error(`Database error fetching candidates: ${error.message}`);
     }
-    return data ?? [];
+    return (data ?? []).map(projectCandidateIntelligence);
   }
 
   async create(candidate: CreateCandidateData): Promise<Candidate> {
@@ -157,7 +179,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     if (error) {
       throw new Error(`Database error creating candidate: ${error.message}`);
     }
-    return data;
+    return projectCandidateIntelligence(data);
   }
 
   async createMany(candidates: CreateCandidateData[]): Promise<Candidate[]> {
@@ -171,7 +193,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     if (error) {
       throw new Error(`Database error bulk-inserting candidates: ${error.message}`);
     }
-    return data ?? [];
+    return (data ?? []).map(projectCandidateIntelligence);
   }
 
   async updateStatus(id: number, status: PipelineStage | string): Promise<Candidate> {
@@ -185,7 +207,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     if (error) {
       throw new Error(`Database error updating candidate ${id} status: ${error.message}`);
     }
-    return data;
+    return projectCandidateIntelligence(data);
   }
 
   async updateStatusMany(ids: number[], status: PipelineStage | string): Promise<Candidate[]> {
@@ -200,7 +222,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     if (error) {
       throw new Error(`Database error bulk-updating candidate statuses: ${error.message}`);
     }
-    return data ?? [];
+    return (data ?? []).map(projectCandidateIntelligence);
   }
 
   async update(id: number, patch: UpdateCandidateData): Promise<Candidate> {
@@ -214,7 +236,7 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     if (error) {
       throw new Error(`Database error updating candidate ${id}: ${error.message}`);
     }
-    return data;
+    return projectCandidateIntelligence(data);
   }
 
   async updateByEmail(email: string, patch: UpdateCandidateData): Promise<number[]> {

@@ -5,6 +5,11 @@ import { Job } from 'bullmq';
 import { ResumeJobData, ResumeJobResult } from '../src/queue/resume/resume.types';
 
 // Mock bullmq and ioredis
+vi.mock('../src/queue/legacy-queue-policy', async (original) => ({
+  ...await original<typeof import('../src/queue/legacy-queue-policy')>(),
+  legacyQueuesAvailable: () => true,
+}));
+
 vi.mock('bullmq', () => {
   const MockWorker = vi.fn().mockImplementation((name, processor, opts) => ({
     name,

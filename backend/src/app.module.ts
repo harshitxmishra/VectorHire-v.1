@@ -17,9 +17,14 @@ import { ResumeModule } from './resume/resume.module';
 import { GithubModule } from './github/github.module';
 import { DatasetsModule } from './datasets/datasets.module';
 import { QueueModule } from './queue/queue.module';
+import { RecruitmentReadsModule } from './recruitment-reads/recruitment-reads.module';
 import { StorageModule } from './storage/storage.module';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
+
+import { SensitiveReadsModule } from './sensitive-reads/sensitive-reads.module';
+import { RecruitmentWritesModule } from './recruitment-writes/recruitment-writes.module';
+import { AsyncJobsModule } from './async-jobs/async-jobs.module';
 
 @Module({
   imports: [
@@ -50,6 +55,10 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
     GithubModule,
     DatasetsModule,
     StorageModule,
+    RecruitmentReadsModule,
+    SensitiveReadsModule,
+    RecruitmentWritesModule,
+    AsyncJobsModule,
   ],
   providers: [
     {

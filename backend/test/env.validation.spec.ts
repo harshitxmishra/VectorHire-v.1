@@ -61,13 +61,13 @@ describe('Environment Validation (Phase 5.2)', () => {
     expect(() => validateEnv(invalidEnv)).toThrowError(/must be a valid URL/);
   });
 
-  it('should fail fast if SUPABASE_SERVICE_ROLE_KEY is missing', () => {
+  it('starts without a service-role key for hosted user requests', () => {
     const invalidEnv = {
       NEXT_PUBLIC_SUPABASE_URL: 'https://xyzcompany.supabase.co',
       REDIS_URL: 'redis://127.0.0.1:6379',
     };
 
-    expect(() => validateEnv(invalidEnv)).toThrowError(/SUPABASE_SERVICE_ROLE_KEY/);
+    expect(validateEnv(invalidEnv).SUPABASE_SERVICE_ROLE_KEY).toBeUndefined();
   });
 
   it('should fail fast if REDIS_URL does not use redis:// or rediss:// protocol', () => {

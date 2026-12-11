@@ -1,3 +1,6 @@
+import { beforeAll as setFixtureSecret, afterAll as clearFixtureSecret, vi as fixtureEnv } from 'vitest';
+setFixtureSecret(() => fixtureEnv.stubEnv('OFFER_SIGNING_SECRET', 'synthetic-offer-secret'));
+clearFixtureSecret(() => fixtureEnv.unstubAllEnvs());
 import { describe, it, expect } from 'vitest';
 import {
   generateDeterministicMeetingLink,
@@ -41,8 +44,9 @@ describe('Meeting Links & Calendar RFC 5545 Generation', () => {
     expect(ics).toContain('UID:interview-event-999@vectorhire.ai');
     expect(ics).toContain('SUMMARY:Senior Backend Engineer Interview');
     expect(ics).toContain('LOCATION:https://meet.jit.si/vectorhire-int999-candidate');
-    expect(ics).toContain('ORGANIZER;CN=Jane Smith:mailto:jane@vectorhire.ai');
-    expect(ics).toContain('ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=John Doe:mailto:john@example.com');
+    expect(ics).toContain('STATUS:TENTATIVE');
+    expect(ics).not.toContain('ATTENDEE');
+    expect(ics).not.toContain('METHOD:REQUEST');
     expect(ics).toContain('END:VEVENT');
     expect(ics).toContain('END:VCALENDAR');
   });

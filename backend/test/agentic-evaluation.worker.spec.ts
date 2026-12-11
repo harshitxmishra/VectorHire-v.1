@@ -1,9 +1,15 @@
+import { completedEvaluation } from './fixtures/evaluation';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { AiEvaluationWorker } from '../src/queue/ai/ai-evaluation.worker';
 import { AiService } from '../src/ai/ai.service';
 import { Job } from 'bullmq';
 import { AiEvaluationJobData, AiEvaluationJobResult } from '../src/queue/ai/ai-evaluation.types';
 import { DEFAULT_JOB_OPTIONS } from '../src/queue/queue.constants';
+
+vi.mock('../src/queue/legacy-queue-policy', async (original) => ({
+  ...await original<typeof import('../src/queue/legacy-queue-policy')>(),
+  legacyQueuesAvailable: () => true,
+}));
 
 vi.mock('bullmq', () => {
   const MockWorker = vi.fn().mockImplementation((name, processor, opts) => ({
@@ -36,18 +42,7 @@ describe('Agentic Evaluation Worker (BullMQ + Redis Concurrency)', () => {
     getCachedEvaluation: vi.fn(),
   };
 
-  const mockScorecard = {
-    score: 94,
-    overall_score: 94,
-    summary: 'Senior distributed systems developer with verified GitHub commits.',
-    strengths: ['NestJS', 'BullMQ', 'AWS'],
-    weaknesses: ['None identified'],
-    recommendation: 'Strong Hire',
-    interviewQuestions: ['Deep dive on Redis queue memory management.'],
-    jd_skill_matrix: [
-      { skill: 'BullMQ', status: 'verified_via_github', evidence: 'Worker implementation in repo' },
-    ],
-  };
+  const mockScorecard = completedEvaluation(94);
 
   beforeEach(() => {
     vi.clearAllMocks();

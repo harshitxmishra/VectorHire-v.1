@@ -1,0 +1,32 @@
+# T2c–T4 consolidated foundation acceptance
+
+**Decision** · The scoped read, write and dataset worker slices passed locally. The consolidated foundation is **PARTIAL** because connector execution, attachment ingestion, replacement import and hosted verification are still gated. The T2b acceptance at `85a24af` remains in force, together with Phase I, consolidated T1 and T2a LOCAL PASS. C1 remains PARTIAL. GitHub publication and hosted staging are pending. Production remains restricted with its schema frozen.
+
+| Slice | Implemented and wired locally | Remaining gates |
+| --- | --- | --- |
+| T2c | Audited bounded workspace CSV export with formula escaping, dataset cursors, private document metadata and 60-second signing from canonical workspace/candidate paths. Signed offer preview and document output require an exact durable offer match and future expiry. | Verified document ingestion/backfill and previously issued link handling. Isolated hosted Auth, PostgREST, storage and browser checks. |
+| T3 | Versioned candidate/job create, edits and soft archive. Early manual candidate status, atomic bulk status/test results, append import and archive, and concurrent stale-write rejection. Request receipts preserve safe replay, and audit and timeline rows share the originating transaction. Sensitive approvals bind candidate revision, action, payload digest, approver and expiry. Offer responses are transactional and idempotent for the same recorded response. | Replace imports and physical deletion remain held. Bulk edits, approvals and dataset archive are callable through the versioned API. Connector-specific approval fields, customer retention requirements and full UI coverage still need acceptance. |
+| T4 | Durable Postgres dataset jobs with explicit workspace and original actor, guarded claim, job and request-ID lookup, queued cancel, bounded retries and atomic imported data plus completion. A separately runnable worker uses loopback fixtures. External-effect intent consumes approval in the same transaction, enters dispatch before a provider call, and preserves unknown outcomes for reconciliation. | No live assessment, outreach, Google Calendar, offer issuance, AI/GitHub analysis or resume worker was restored through T4. Per-connector immutable inputs, credential scope, provider lookup, deliberate reissue and reconciliation tooling still need verification. A lost or ambiguous effect is never automatically replayed. |
+
+The migrations `20261210143251_sensitive_recruitment_reads.sql`, `20261210143252_transactional_recruitment_writes.sql` and `20261210143253_workspace_async_jobs.sql` keep the write, ownership and audit contracts inside the modular monolith. Versioned Nest modules register beside their existing domains. User actions carry a verified workspace and publishable-key session; scoped mutations require explicit bearer authentication. Privileged RPCs and document signing have narrower controlled boundaries. Browser read state is keyed by user and workspace. Recovering an ambiguous dataset submission uses an opaque request ID kept per tab and workspace, with an actor-scoped status lookup.
+
+Legacy HTTP and BullMQ workers have separate, default-off fixture opt-ins. Legacy queues use a separate Redis namespace and require loopback Redis and Supabase. The supported local dataset worker does not require Redis. Legacy global table fallback on a missing import RPC was removed. Existing jobs and stored historical records were preserved. Local archive hides dependent activity from ordinary reads while retaining it for recovery. Offer responses do not advance candidate status.
+
+## Evidence
+
+- PGlite passed the ordered chain with pgvector. Native PostgreSQL 17.12 passed the relational chain and proved one winner when concurrent writers submitted the same candidate revision, plus one worker claim while a second skipped its locked row. Both verified two-workspace denial, quarantine, field grants, idempotent replay and conflicting payload rejection, atomic failed-row/bulk rollback, approval renewal and expiry, job revocation and stale leases, audit records, signed offer response replay, and ambiguous effect reconciliation.
+- Nest HTTP fixtures verified CSV projection and formula escaping, scoped writes, authenticated submission, missing jobs and the production hold. Provider fakes exercised acknowledgement, lost responses and ambiguity. No provider communication occurred.
+- Root regression passed 217 tests in 37 files. Backend passed 299 tests in 50 files. Root TypeScript, Nest production build and Actionlint passed. The default Next.js Turbopack production build passed on a fresh Windows checkout of the integrated code tip with a frozen dependency install.
+- Local results measure correctness and worker concurrency. This batch does not establish hosted performance or a service-level target.
+
+Reproduce the database evidence with `node scripts/check-workspace-tenant-enforcement.cjs /path/to/tools --foundations`. See the previous candidate-read rehearsal for PGlite packages and add `--native-windows` with the native fixture dependencies. The executable tests use only synthetic data.
+
+## Gates and recovery
+
+Keep the production restrictions and schema freeze. In separately approved isolated staging, compare the actual catalog and database creator grants, confirm storage bucket behavior and signed capability revocation, and test workspace changes, browser flows, archived records, Redis inventory, and recoverable dataset claims on deployment hardware. Verify the actual backend host, legacy workers, schedulers, bypasses and existing attachment links for C1. Linux GitHub-hosted CI, Terraform/container checks, and Vercel preview isolation remain open.
+
+If staging fails, keep the relevant APIs and workers disabled and roll back an uncommitted migration. After a committed test rollout, preserve audit, receipts, queued intents, approvals and archival records. Prefer a forward repair. A paused or ambiguous effect needs provider evidence before settlement. Preserve the production hold during recovery.
+
+Phase E has a verified local workspace substrate on which to build. Full foundation acceptance remains open while connector/data-lifecycle and hosted gates remain unresolved. Phase E and U were not started.
+
+The engineering commits are `9d44689`, `500366e`, `ebcb484`, `e42532a`, `3fb7038`, `7be2ee5`, `78e7190` and `7e3fd1a`. The private publication increment records the exact proposed review range and remaining owner decisions.

@@ -36,46 +36,10 @@ describe('EmailController', () => {
     expect(controller).toBeDefined();
   });
 
-  it('should enqueue email send job and return 202 (POST /api/v1/emails/send) with correlation ID', async () => {
-    const dto: SendEmailDto = {
-      candidateIds: [1, 2, 3],
-      type: 'assessment',
-      assessmentTitle: 'Fullstack Assessment',
-    };
-
-    const mockReq = { user: { id: 'user-abc' } };
-    const result = await controller.sendEmails(dto, mockReq, 'custom-corr-123');
-
-    expect(result).toEqual({
-      jobId: 'email-job-123',
-      status: 'queued',
-      correlationId: 'custom-corr-123',
-    });
-
-    expect(mockQueueService.enqueueEmailSend).toHaveBeenCalledWith(
-      expect.objectContaining({
-        candidateIds: [1, 2, 3],
-        type: 'assessment',
-        assessmentTitle: 'Fullstack Assessment',
-        requestedBy: 'user-abc',
-        correlationId: 'custom-corr-123',
-      })
-    );
-  });
-
-  it('should generate a UUID v4 correlation ID if header is missing', async () => {
-    const dto: SendEmailDto = {
-      candidateIds: [1],
-      type: 'offer',
-    };
-
-    const mockReq = { user: { id: 'user-abc' } };
-    const result = await controller.sendEmails(dto, mockReq);
-
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-    expect(result.correlationId).toMatch(uuidRegex);
-    expect(result.status).toBe('queued');
-    expect(result.jobId).toBe('email-job-123');
+  it('rejects new sends before enqueueing, including force sends', async () => {
+    const dto: SendEmailDto = { candidateIds: [1], type: 'assessment', force: true };
+    await expect(controller.sendEmails(dto, { user: { id: 'fixture' } })).rejects.toThrow('paused');
+    expect(mockQueueService.enqueueEmailSend).not.toHaveBeenCalled();
   });
 
   it('should return job status when authorized (GET /api/v1/emails/jobs/:jobId)', async () => {

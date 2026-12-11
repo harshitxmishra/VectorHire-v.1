@@ -7,6 +7,7 @@ import { ChartContainer } from '@/components/ui/chart-container';
 import { useCallback, useEffect, useState } from 'react';
 import { useAppToast } from '@/lib/hooks/use-app-toast';
 import { Candidate, GitHubIntelligence } from '@/lib/types';
+import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
 import { safeParseApiResponse, fetchWithAuth } from '@/lib/utils/api-client';
 
 const useStyles = makeStyles({
@@ -39,6 +40,7 @@ export default function GitHubInsightsPage() {
   const styles = useStyles();
   const notify = useAppToast();
   const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [collections, setCollections] = useState<Record<number, GitHubIntelligence>>({});
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState<Record<number, boolean>>({});
   const [error, setError] = useState<string | null>(null);
@@ -87,10 +89,10 @@ export default function GitHubInsightsPage() {
   }, [load]);
 
   const withGithub = candidates.filter((c) => c.github);
-  const analyzed = withGithub.filter((c) => c.github_score !== null);
+  const analyzed = withGithub.filter((c) => collections[c.id]?.score != null);
   const avgScore = analyzed.length
-    ? Math.round(analyzed.reduce((sum, c) => sum + (c.github_score ?? 0), 0) / analyzed.length)
-    : 0;
+    ? Math.round(analyzed.reduce((sum, c) => sum + (collections[c.id]?.score ?? 0), 0) / analyzed.length)
+    : null;
 
   const analyze = async (candidate: Candidate) => {
     setAnalyzing((prev) => ({ ...prev, [candidate.id]: true }));
@@ -98,42 +100,13 @@ export default function GitHubInsightsPage() {
       const res = await fetchWithAuth('/api/ai/github', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ candidate_id: candidate.id }),
+        body: JSON.stringify({ candidate_id: candidate.id, force: !!collections[candidate.id] }),
       });
-      const body = await safeParseApiResponse<{ score?: number; result?: { score?: number }; status?: string; jobId?: string }>(res);
-
-      let score = body.score;
-
-      if (body.status === 'completed' && body.result) {
-        score = body.result.score;
-      } else if (body.status === 'queued' && body.jobId) {
-        let attempts = 0;
-        const maxAttempts = 60;
-        let completed = false;
-
-        while (attempts < maxAttempts && !completed) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          attempts++;
-
-          const pollRes = await fetch(`/api/v1/ai/github/jobs/${body.jobId}`);
-          if (!pollRes.ok) continue;
-          const pollData = await safeParseApiResponse<{ state?: string; result?: { score?: number }; error?: string }>(pollRes);
-
-          if (pollData.state === 'completed') {
-            score = pollData.result?.score;
-            completed = true;
-          } else if (pollData.state === 'failed') {
-            throw new Error(pollData.error || 'GitHub analysis failed.');
-          }
-        }
-
-        if (!completed) {
-          throw new Error('GitHub analysis timed out. Please try again.');
-        }
-      }
-
-      notify(`GitHub analysis complete — score ${score ?? 0}/100`, 'success');
-      await load();
+      const body = await safeParseApiResponse<GitHubIntelligence & { error?: string }>(res);
+      if (!res.ok || !isCurrentGitHubCollection(body)) throw new Error(body.error || 'GitHub collection unavailable.');
+      setCollections((previous) => ({ ...previous, [candidate.id]: body }));
+      notify(body.collectionStatus === 'partial' ? 'Partial GitHub evidence. Score unavailable.' : 'Current GitHub collection ready.',
+        body.collectionStatus === 'partial' ? 'info' : 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'GitHub analysis failed.', 'error');
     } finally {
@@ -185,7 +158,7 @@ export default function GitHubInsightsPage() {
                   </div>
                 </div>
                 <Badge appearance="filled" color="brand">
-                  {searchResult.score}/100
+                  {searchResult.score == null ? 'Score unavailable' : `${searchResult.score}/100`}
                 </Badge>
               </div>
             ) : null}
@@ -194,7 +167,7 @@ export default function GitHubInsightsPage() {
 
         <ChartContainer
           title="Portfolio Overview"
-          subtitle={`${analyzed.length} of ${withGithub.length} GitHub profiles analyzed • avg score ${avgScore}`}
+          subtitle={`${analyzed.length} current scored collections · average ${avgScore ?? 'unavailable'}`}
         >
           <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM }}>
             {loading ? (
@@ -203,30 +176,32 @@ export default function GitHubInsightsPage() {
               <p>No candidates with a GitHub profile yet.</p>
             ) : (
               withGithub
-                .sort((a, b) => (b.github_score ?? -1) - (a.github_score ?? -1))
-                .map((candidate) => (
+                .sort((a, b) => (collections[b.id]?.score ?? -1) - (collections[a.id]?.score ?? -1))
+                .map((candidate) => {
+                  const collection = collections[candidate.id];
+                  return (
                   <div key={candidate.id} className={styles.item}>
                     <div>
                       <div className={styles.name}>{candidate.full_name}</div>
                       <div className={styles.meta}>
-                        {candidate.github_languages?.length
-                          ? candidate.github_languages.join(', ')
-                          : 'No languages detected yet'}
+                        {collection?.languages.join(', ') || 'Languages unavailable'}
                       </div>
                     </div>
                     <div className={styles.scoreCol}>
-                      {candidate.github_score !== null ? (
+                      {collection?.score != null ? (
                         <>
                           <Badge appearance="filled" color="brand">
-                            {candidate.github_score}/100
+                            {collection.score}/100
                           </Badge>
                           <Badge appearance="tint" color="informative">
-                            {candidate.github_portfolio_verdict}
+                            {collection.portfolioVerdict}
                           </Badge>
                         </>
                       ) : (
                         <Badge appearance="tint" color="subtle">
-                          Not analyzed
+                          {collection?.collectionStatus === 'partial' ? 'Partial evidence'
+                            : !collection && candidate.github_intelligence_status === 'historical_unverified'
+                            ? 'Historical · unverified' : 'Score unavailable'}
                         </Badge>
                       )}
                       <Button
@@ -236,11 +211,12 @@ export default function GitHubInsightsPage() {
                         disabled={analyzing[candidate.id]}
                         onClick={() => analyze(candidate)}
                       >
-                        {analyzing[candidate.id] ? 'Analyzing...' : candidate.github_score !== null ? 'Re-analyze' : 'Analyze'}
+                        {analyzing[candidate.id] ? 'Analyzing...' : collections[candidate.id]?.score != null ? 'Re-analyze' : 'Analyze'}
                       </Button>
                     </div>
                   </div>
-                ))
+                  );
+                })
             )}
           </div>
         </ChartContainer>

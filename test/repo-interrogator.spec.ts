@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { aiGenerateJSON } from '@/lib/ai/client';
 import {
   isIgnoredPath,
   list_repo_tree,
@@ -7,6 +8,30 @@ import {
   check_test_coverage,
   runRepoInterrogation,
 } from '@/lib/services/repo-interrogator';
+
+vi.mock('@/lib/ai/client', () => ({ aiGenerateJSON: vi.fn(async ({ prompt }) => {
+  const repo = /Repository: (\S+)/.exec(prompt)?.[1];
+  const paths = ['src/queue/worker.ts', 'src/auth/jwt.ts'];
+  return {
+    inspected_files: paths.map((path) => ({ repo, path, lines: 'L1-15', architectural_notes: 'Fixture notes', code_quality_score: 80 })),
+    line_specific_interview_questions: paths.map((path) => ({ repo, path, line_range: 'L1-15', question: 'How does this fixture control execution?' })),
+  };
+}) }));
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.includes('rate-limited-user')) return new Response(null, { status: 429 });
+    if (url.includes('/git/trees/')) return Response.json({ tree: [
+      'src/queue/worker.ts', 'src/auth/jwt.ts', 'tests/jest.test.ts', '.github/workflows/ci.yml', 'pnpm-lock.yaml',
+    ].map((path) => ({ path, type: 'blob' })) });
+    if (url.includes('/contents/')) return Response.json({
+      encoding: 'base64', content: Buffer.from(Array(200).fill('export const fixture = 1;').join('\n')).toString('base64'),
+    });
+    if (url.includes('/pulls?')) return Response.json([{ number: 1, title: 'Fixture PR', body: null, merged_at: '2025-01-01', comments: 1 }]);
+    return Response.json({ default_branch: 'main' });
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
 
 describe('Phase 1: Code-Level Repo Interrogation ReAct Agent', () => {
   describe('Tool 1: list_repo_tree and isIgnoredPath', () => {
@@ -132,16 +157,39 @@ describe('Phase 1: Code-Level Repo Interrogation ReAct Agent', () => {
       }
     });
 
-    it('gracefully falls back on simulated rate-limiting without throwing unhandled exceptions', async () => {
+    it('rejects a rate-limited tree instead of synthesizing files', async () => {
+      await expect(runRepoInterrogation({
+        githubUrl: 'https://github.com/rate-limited-user', strongestRepo: 'some-repo', force: true,
+      })).rejects.toThrow('tree unavailable');
+    });
+
+    it('returns no invented notes or questions when synthesis fails', async () => {
+      vi.mocked(aiGenerateJSON).mockRejectedValueOnce(new Error('Fixture model failure'));
       const result = await runRepoInterrogation({
-        githubUrl: 'https://github.com/rate-limited-user/some-repo',
-        strongestRepo: 'some-repo',
+        githubUrl: 'https://github.com/test-developer',
+        strongestRepo: 'synthesis-failure-fixture',
         force: true,
       });
+      expect(result.collectionStatus).toBe('partial');
+      expect(result.inspected_files).toEqual([]);
+      expect(result.line_specific_interview_questions).toEqual([]);
+    });
 
-      expect(result).toBeDefined();
-      expect(result.inspected_files).toBeDefined();
-      expect(result.line_specific_interview_questions).toBeDefined();
+    it('labels unavailable source and PRs partial, and retries partial collection', async () => {
+      const original = globalThis.fetch;
+      const fetchMock = vi.fn(async (url: string) => {
+        if (url.includes('/pulls?') || url.endsWith('/src/auth/jwt.ts')) return new Response(null, { status: 503 });
+        return original(url);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const params = { githubUrl: 'https://github.com/test-developer', strongestRepo: 'partial-fixture' };
+      const first = await runRepoInterrogation(params);
+      expect(first.collectionStatus).toBe('partial');
+      expect(first.inspected_files.map((item) => item.path)).toEqual(['src/queue/worker.ts']);
+      expect(first.line_specific_interview_questions.map((item) => item.path)).toEqual(['src/queue/worker.ts']);
+      const calls = fetchMock.mock.calls.length;
+      await runRepoInterrogation(params);
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(calls);
     });
   });
 });

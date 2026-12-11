@@ -261,8 +261,19 @@ export function DatasetManagerDialog({ open, onClose, onImported }: DatasetManag
     }
   };
 
-  const handleExport = () => {
-    window.open('/api/candidates/export', '_blank');
+  const handleExport = async () => {
+    try {
+      const res = await fetchWithAuth('/api/candidates/export');
+      if (!res.ok) throw new Error('Candidate export unavailable.');
+      const href = URL.createObjectURL(await res.blob());
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = 'candidates-export.csv';
+      link.click();
+      URL.revokeObjectURL(href);
+    } catch {
+      setError('Candidate export unavailable.');
+    }
   };
 
   return (

@@ -1,26 +1,5 @@
-import { google } from 'googleapis';
 import crypto from 'crypto';
 import { getAppUrl } from '@/lib/utils/url';
-
-function isConfigured(): boolean {
-  return !!(
-    process.env.GOOGLE_CLIENT_ID &&
-    process.env.GOOGLE_CLIENT_SECRET &&
-    process.env.GOOGLE_REFRESH_TOKEN
-  );
-}
-
-function getCalendarClient() {
-  const oauth2Client = new google.auth.OAuth2(
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_CLIENT_SECRET,
-    process.env.GOOGLE_REDIRECT_URI ?? `${getAppUrl()}/api/auth/google/callback`
-  );
-
-  oauth2Client.setCredentials({ refresh_token: process.env.GOOGLE_REFRESH_TOKEN });
-
-  return google.calendar({ version: 'v3', auth: oauth2Client });
-}
 
 /**
  * Generates a clean, slugified, secure room identifier for fallback meeting links.
@@ -47,6 +26,7 @@ export interface CreateCalendarEventInput {
 }
 
 export interface CalendarEventResult {
+  bookingStatus: 'local_alternative';
   calendarEventId: string;
   meetLink: string;
   icsDownloadUrl: string;
@@ -94,23 +74,23 @@ export function generateIcsInvite(input: {
   const dtStart = formatIcsDate(startTime);
   const dtEnd = formatIcsDate(endTime);
 
+  const icsText = (value: string) => value.replace(/\\/g, '\\\\')
+    .replace(/\r\n|\r|\n/g, '\\n').replace(/[,;]/g, (character) => `\\${character}`);
+
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//VectorHire//Candidate Interview Schedule//EN',
     'CALSCALE:GREGORIAN',
-    'METHOD:REQUEST',
     'BEGIN:VEVENT',
-    `UID:${eventId}@vectorhire.ai`,
+    `UID:${icsText(eventId)}@vectorhire.ai`,
     `DTSTAMP:${dtStamp}`,
     `DTSTART:${dtStart}`,
     `DTEND:${dtEnd}`,
-    `SUMMARY:${summary}`,
-    `DESCRIPTION:${description.replace(/\n/g, '\\n')} Meeting Link: ${meetLink}`,
-    `LOCATION:${meetLink}`,
-    `ORGANIZER;CN=${interviewerName}:mailto:${interviewerEmail}`,
-    `ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;CN=${candidateName}:mailto:${candidateEmail}`,
-    'STATUS:CONFIRMED',
+    `SUMMARY:${icsText(summary)}`,
+    `DESCRIPTION:${icsText(`${description} Meeting Link: ${meetLink}`)}`,
+    `LOCATION:${icsText(meetLink)}`,
+    'STATUS:TENTATIVE',
     'SEQUENCE:0',
     'END:VEVENT',
     'END:VCALENDAR',
@@ -120,42 +100,9 @@ export function generateIcsInvite(input: {
 export async function createCalendarEvent(
   input: CreateCalendarEventInput
 ): Promise<CalendarEventResult> {
-  const fallbackId = `vh-${crypto.randomUUID()}`;
-  let calendarEventId = fallbackId;
-  let meetLink: string | null = null;
-
-  if (isConfigured()) {
-    try {
-      const endTime = new Date(input.startTime.getTime() + input.durationMinutes * 60_000);
-      const calendar = getCalendarClient();
-      const { data } = await calendar.events.insert({
-        calendarId: 'primary',
-        conferenceDataVersion: 1,
-        requestBody: {
-          summary: `Interview: ${input.candidateName} with ${input.interviewerName}`,
-          description: `VectorHire technical interview between ${input.candidateName} and ${input.interviewerName}.`,
-          start: { dateTime: input.startTime.toISOString() },
-          end: { dateTime: endTime.toISOString() },
-          conferenceData: {
-            createRequest: {
-              requestId: crypto.randomUUID(),
-              conferenceSolutionKey: { type: 'hangoutsMeet' },
-            },
-          },
-        },
-      });
-
-      if (data.id) calendarEventId = data.id;
-      meetLink = data.hangoutLink ?? data.conferenceData?.entryPoints?.[0]?.uri ?? null;
-    } catch (error) {
-      console.warn('Google Calendar API creation failed, using secure fallback meeting link:', error);
-    }
-  }
-
-  // Guaranteed valid shareable meeting URL
-  if (!meetLink) {
-    meetLink = generateDeterministicMeetingLink(input.candidateName, input.interviewId);
-  }
+  // Google writes are paused until booking attempts can be persisted and reconciled.
+  const calendarEventId = `vh-${crypto.randomUUID()}`;
+  const meetLink = generateDeterministicMeetingLink('interview', input.interviewId);
 
   const appUrl = getAppUrl();
   const icsDownloadUrl = input.interviewId
@@ -176,6 +123,7 @@ export async function createCalendarEvent(
   });
 
   return {
+    bookingStatus: 'local_alternative',
     calendarEventId,
     meetLink,
     icsDownloadUrl,
@@ -184,12 +132,7 @@ export async function createCalendarEvent(
 }
 
 export async function deleteCalendarEvent(calendarEventId: string): Promise<void> {
-  if (!isConfigured() || calendarEventId.startsWith('vh-')) return;
-
-  try {
-    const calendar = getCalendarClient();
-    await calendar.events.delete({ calendarId: 'primary', eventId: calendarEventId });
-  } catch (error) {
-    console.error('Google Calendar event deletion failed:', error);
+  if (!calendarEventId.startsWith('vh-')) {
+    throw new Error('Google Calendar cancellation is paused. Reconcile the external event before updating this interview.');
   }
 }

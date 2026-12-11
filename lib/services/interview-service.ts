@@ -5,7 +5,6 @@ import { CandidateRepository } from '@/lib/repositories/candidate-repository';
 import { SupabaseCandidateRepository } from '@/lib/repositories/supabase-candidate-repository';
 import { logTimelineEvent } from '@/lib/services/timeline-service';
 import { createCalendarEvent, deleteCalendarEvent } from '@/lib/services/calendar-service';
-import { sendCandidateEmail } from '@/lib/services/email-service';
 
 const defaultInterviewRepository: InterviewRepository = new SupabaseInterviewRepository();
 const defaultCandidateRepository: CandidateRepository = new SupabaseCandidateRepository();
@@ -53,17 +52,10 @@ export async function createInterview(
     meet_link: meetLink,
   });
 
-  await candidateRepo.updateStatus(input.candidate_id, 'Interview Scheduled');
-  await logTimelineEvent(
-    input.candidate_id,
-    'interview_scheduled',
-    `Interview with ${input.interviewer_name} on ${new Date(input.scheduled_date).toLocaleString()}`
-  );
-
-  await sendCandidateEmail(input.candidate_id, 'interview', candidate.email, candidate.full_name, {
-    interviewDate: new Date(input.scheduled_date).toLocaleString(),
-    meetLink: meetLink ?? undefined,
-  });
+  if (!interview?.id || interview.calendar_event_id !== calendarEventId) {
+    throw new Error('Interview record could not be confirmed. Refresh before retrying.');
+  }
+  await logTimelineEvent(input.candidate_id, 'interview_recorded', 'Local interview and alternative meeting link recorded.');
 
   return interview;
 }
@@ -72,18 +64,19 @@ export async function updateInterviewStatus(
   id: number,
   status: 'completed' | 'cancelled',
   repo: InterviewRepository = defaultInterviewRepository,
-  candidateRepo: CandidateRepository = defaultCandidateRepository
+  _candidateRepo: CandidateRepository = defaultCandidateRepository
 ): Promise<Interview> {
+  if (status !== 'completed' && status !== 'cancelled') throw new Error('Invalid interview status.');
+  const existing = await repo.findById(id);
+  if (!existing) throw new Error('Interview not found.');
+  if (existing.status === status) return existing;
+  if (existing.status !== 'scheduled') throw new Error('Only scheduled interviews can be changed.');
+  if (status === 'cancelled' && existing.calendar_event_id) {
+    await deleteCalendarEvent(existing.calendar_event_id);
+  }
   const interview = await repo.updateStatus(id, status);
-
-  if (status === 'completed') {
-    await candidateRepo.updateStatus(interview.candidate_id, 'Interview Completed');
-    await logTimelineEvent(interview.candidate_id, 'interview_completed');
-  }
-
-  if (status === 'cancelled' && interview.calendar_event_id) {
-    await deleteCalendarEvent(interview.calendar_event_id);
-  }
+  if (interview?.id !== id || interview.status !== status) throw new Error('Interview update could not be confirmed.');
+  await logTimelineEvent(interview.candidate_id, `interview_${status}`);
 
   return interview;
 }

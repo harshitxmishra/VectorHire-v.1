@@ -34,7 +34,8 @@ export class InterviewsController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   async create(@Body() createDto: CreateInterviewDto) {
-    return this.interviewsService.create(createDto);
+    const interview = await this.interviewsService.create(createDto);
+    return { ...interview, booking_status: 'local_alternative', invitation_status: 'not_attempted' };
   }
 
   @Patch(':id')

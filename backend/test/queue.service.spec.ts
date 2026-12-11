@@ -8,6 +8,11 @@ import { ResumeJobData } from '../src/queue/resume/resume.types';
 import { GithubJobData } from '../src/queue/github/github.types';
 
 // Mock bullmq and ioredis
+vi.mock('../src/queue/legacy-queue-policy', async (original) => ({
+  ...await original<typeof import('../src/queue/legacy-queue-policy')>(),
+  legacyQueuesAvailable: () => true,
+}));
+
 vi.mock('bullmq', () => {
   const MockQueue = vi.fn().mockImplementation(() => ({
     add: vi.fn().mockImplementation((name, data, opts) =>
@@ -160,14 +165,14 @@ describe('QueueService', () => {
     expect(job?.id).toBe('job-123');
   });
 
-  it('should return formatted AI evaluation job status', async () => {
+  it('rejects historical queued results without exposing their scores', async () => {
     const status = await service.getAiEvaluationJobStatus('job-123');
     expect(status).toEqual({
       jobId: 'job-123',
-      state: 'completed',
+      state: 'failed',
       correlationId: 'corr-1',
-      result: { score: 90, summary: 'Great candidate' },
-      error: undefined,
+      result: undefined,
+      error: 'Evaluation incomplete or historical. Run a new evaluation.',
       enqueuedAt: 1000,
       finishedAt: 2000,
     });
@@ -228,15 +233,27 @@ describe('QueueService', () => {
     expect(job.data).toEqual(payload);
   });
 
-  it('should retrieve GitHub job by id and return status', async () => {
+  it('keeps legacy completed GitHub jobs unverified', async () => {
     const job = await service.getGithubJob('job-123');
     expect(job).toBeDefined();
 
     const status = await service.getGithubJobStatus('job-123');
     expect(status).toMatchObject({
       jobId: 'job-123',
-      state: 'completed',
+      state: 'unknown',
+      result: undefined,
     });
+  });
+
+  it('returns validated partial GitHub evidence without a score', async () => {
+    const result = {
+      collectionVersion: 1, collectionStatus: 'partial', score: null, summary: 'Evidence incomplete',
+      portfolioVerdict: 'Partial', highlights: [], languages: [], strongestRepo: null,
+    };
+    vi.spyOn(service, 'getGithubJob').mockResolvedValueOnce({
+      id: 'current-job', data: {}, getState: async () => 'completed', returnvalue: result,
+    } as never);
+    expect(await service.getGithubJobStatus('current-job')).toMatchObject({ state: 'completed', result });
   });
 
   it('should enqueue dataset import job with default options', async () => {
@@ -292,7 +309,7 @@ describe('QueueService', () => {
     const status = await service.getEmailJobStatus('job-123');
     expect(status).toMatchObject({
       jobId: 'job-123',
-      state: 'completed',
+      state: 'unknown',
     });
   });
 

@@ -18,7 +18,10 @@ import {
   Tooltip,
 } from '@fluentui/react-components';
 import {
+  ArrowUpRight16Regular,
   Dismiss12Regular,
+  Dismiss20Regular,
+  Navigation20Regular,
   SearchRegular,
   SignOut20Regular,
   Settings20Regular,
@@ -60,21 +63,24 @@ const useStyles = makeStyles({
     minWidth: 'fit-content',
   },
   pageTitle: {
+    fontFamily: 'var(--font-condensed), "Sofia Sans Condensed", sans-serif',
     color: tokens.colorNeutralForeground1,
-    fontSize: '14px',
-    fontWeight: 650,
-    letterSpacing: '-0.01em',
+    fontSize: '20px',
+    fontWeight: 800,
+    letterSpacing: '0.01em',
+    textTransform: 'uppercase',
   },
   metaBadge: {
-    fontSize: '11px',
+    fontFamily: 'var(--font-mono), "Spline Sans Mono", monospace',
+    fontSize: '10px',
     color: tokens.colorNeutralForeground3,
-    backgroundColor: tokens.colorNeutralBackground3,
-    paddingLeft: '6px',
-    paddingRight: '6px',
-    paddingTop: '2px',
-    paddingBottom: '2px',
-    borderRadius: tokens.borderRadiusSmall,
-    border: `1px solid ${tokens.colorNeutralStroke3}`,
+    backgroundColor: tokens.colorNeutralBackground4,
+    paddingLeft: '10px',
+    paddingRight: '10px',
+    paddingTop: '3px',
+    paddingBottom: '3px',
+    borderRadius: '9999px',
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
   },
   searchContainer: {
     flex: 1,
@@ -175,11 +181,23 @@ export function Navbar() {
   const { mode, setMode } = useThemeMode();
   const { user, signOut, workspaceName } = useAuth();
   const [searchValue, setSearchValue] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const displayName = user?.name || 'Recruiting Admin';
   const displayRole = user?.role || 'Talent Operations';
 
+  const overlayRoutes = [
+    { number: '01', label: 'COMMAND DASHBOARD', href: '/dashboard' },
+    { number: '02', label: 'CANDIDATES PIPELINE', href: '/candidates' },
+    { number: '03', label: 'JOBS & MATCHING', href: '/job-descriptions' },
+    { number: '04', label: 'AI EVALUATION & GITHUB', href: '/ai-evaluation' },
+    { number: '05', label: 'OUTBOUND SOURCING', href: '/sourcing' },
+    { number: '06', label: 'INTERVIEWS & ANALYTICS', href: '/interview-scheduling' },
+    { number: '07', label: 'WORKSPACE SETTINGS', href: '/settings' },
+  ];
+
   return (
+    <>
     <nav className={styles.root}>
       <div className={styles.leftSection}>
         <div className={styles.titleBlock}>
@@ -211,6 +229,33 @@ export function Navbar() {
       </div>
 
       <div className={styles.rightSection}>
+        <div
+          className="font-mono-editorial"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '4px 10px',
+            borderRadius: '9999px',
+            border: '1px solid var(--border-color)',
+            backgroundColor: 'var(--pill-bg)',
+            fontSize: '10px',
+            letterSpacing: '0.08em',
+            color: 'var(--text-color)',
+          }}
+        >
+          <span
+            style={{
+              width: '7px',
+              height: '7px',
+              borderRadius: '9999px',
+              backgroundColor: '#10b981',
+              animation: 'pulse-subtle 2s infinite',
+            }}
+          />
+          <span>ONLINE</span>
+        </div>
+
         <Tooltip content={mode === 'light' ? 'Switch to Dark mode' : 'Switch to Light mode'} relationship="label">
           <button
             className={styles.themeButton}
@@ -220,6 +265,28 @@ export function Navbar() {
             {mode === 'light' ? <WeatherMoon20Regular /> : <WeatherSunny20Regular />}
           </button>
         </Tooltip>
+
+        <button
+          onClick={() => setMenuOpen(true)}
+          aria-label="Open navigation overlay"
+          className="font-mono-editorial"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '5px 12px',
+            borderRadius: '9999px',
+            border: '1px solid var(--text-color)',
+            backgroundColor: 'transparent',
+            color: 'var(--text-color)',
+            fontSize: '11px',
+            letterSpacing: '0.12em',
+            cursor: 'pointer',
+          }}
+        >
+          <Navigation20Regular style={{ fontSize: '15px' }} />
+          <span>MENU</span>
+        </button>
 
         <Menu>
           <MenuTrigger disableButtonEnhancement>
@@ -261,5 +328,134 @@ export function Navbar() {
         </Menu>
       </div>
     </nav>
+
+    {menuOpen && (
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 100,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          backgroundColor: 'var(--bg-color)',
+          color: 'var(--text-color)',
+          overflowY: 'auto',
+          padding: '28px 44px',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderBottom: '1px solid var(--border-color)',
+            paddingBottom: '18px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <div
+              className="font-condensed"
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '6px',
+                backgroundColor: 'var(--text-color)',
+                color: 'var(--bg-color)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontWeight: 800,
+              }}
+            >
+              VH
+            </div>
+            <div>
+              <div className="font-condensed" style={{ fontWeight: 800, fontSize: '18px' }}>
+                VECTORHIRE
+              </div>
+              <div className="font-mono-editorial" style={{ fontSize: '10px', color: 'var(--text-gray-color)' }}>
+                {workspaceName || 'LIVE WORKSPACE'}
+              </div>
+            </div>
+          </div>
+
+          <button
+            onClick={() => setMenuOpen(false)}
+            className="font-mono-editorial"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              fontSize: '12px',
+              letterSpacing: '0.12em',
+              padding: '8px 16px',
+              borderRadius: '9999px',
+              border: '1px solid var(--border-color)',
+              backgroundColor: 'transparent',
+              color: 'var(--text-color)',
+              cursor: 'pointer',
+            }}
+          >
+            <span>CLOSE</span>
+            <Dismiss20Regular />
+          </button>
+        </div>
+
+        <nav style={{ display: 'flex', flexDirection: 'column', gap: '12px', margin: '24px 0' }}>
+          {overlayRoutes.map((item) => (
+            <Link
+              key={item.number}
+              href={item.href}
+              onClick={() => setMenuOpen(false)}
+              style={{
+                display: 'flex',
+                alignItems: 'baseline',
+                gap: '20px',
+                textDecoration: 'none',
+              }}
+            >
+              <span
+                className="font-mono-editorial"
+                style={{ fontSize: '13px', color: 'var(--text-gray-color)', letterSpacing: '0.12em' }}
+              >
+                /{item.number}
+              </span>
+              <span
+                className="font-condensed"
+                style={{
+                  fontSize: 'clamp(2rem, 5vw, 4.25rem)',
+                  fontWeight: 800,
+                  letterSpacing: '-0.02em',
+                  color: 'var(--text-color)',
+                  lineHeight: 0.95,
+                }}
+              >
+                {item.label}
+              </span>
+              <ArrowUpRight16Regular style={{ color: 'var(--text-gray-color)' }} />
+            </Link>
+          ))}
+        </nav>
+
+        <div
+          className="font-mono-editorial"
+          style={{
+            paddingTop: '16px',
+            borderTop: '1px solid var(--border-color)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+            fontSize: '11px',
+            color: 'var(--text-gray-color)',
+          }}
+        >
+          <span>{displayName.toUpperCase()} // {displayRole.toUpperCase()}</span>
+          <span>VECTORHIRE TALENT INTELLIGENCE</span>
+        </div>
+      </div>
+    )}
+    </>
   );
 }

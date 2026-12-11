@@ -1,3 +1,4 @@
+import { LEGACY_FIXTURE_QUEUE_PREFIX, legacyQueuesAvailable } from '../legacy-queue-policy';
 import {
   Injectable,
   Logger,
@@ -27,6 +28,7 @@ export class GithubWorker implements OnModuleInit, OnApplicationShutdown {
   ) {}
 
   onModuleInit() {
+    if (!legacyQueuesAvailable()) return;
     this.redisClient = createRedisClient();
 
     this.worker = new Worker<GithubJobData, GithubJobResult>(
@@ -36,6 +38,7 @@ export class GithubWorker implements OnModuleInit, OnApplicationShutdown {
       },
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         concurrency: 5,
       }
     );

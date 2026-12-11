@@ -1,3 +1,6 @@
+import { LEGACY_FIXTURE_QUEUE_PREFIX, legacyQueuesAvailable } from './legacy-queue-policy';
+import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
+import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import { Injectable, Logger, OnModuleInit, OnApplicationShutdown } from '@nestjs/common';
 import { Queue, Job, JobsOptions } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -32,7 +35,7 @@ import { createRedisClient } from './redis.config';
 import { sanitizeJobErrorMessage } from '../common/logging/structured-logger.service';
 
 export interface RedisHealthResult {
-  status: 'healthy' | 'unhealthy' | 'unreachable';
+  status: 'healthy' | 'unhealthy' | 'unreachable' | 'disabled';
   latencyMs?: number;
   error?: string;
 }
@@ -62,12 +65,14 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
   private redisClient?: Redis;
 
   onModuleInit() {
+    if (!legacyQueuesAvailable()) return;
     this.redisClient = createRedisClient();
 
     this.demonstratorQueue = new Queue<DemonstratorJobData, DemonstratorJobResult>(
       QUEUE_NAMES.DEMONSTRATOR,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -76,6 +81,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.AI_EVALUATION,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -84,6 +90,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.RESUME_PROCESSING,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -92,6 +99,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.GITHUB_PROCESSING,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -100,6 +108,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.DATASET_PROCESSING,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -108,6 +117,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
       QUEUE_NAMES.EMAIL_PROCESSING,
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         defaultJobOptions: DEFAULT_JOB_OPTIONS,
       }
     );
@@ -325,14 +335,15 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     }
 
     const state = await job.getState();
+    const invalidCompleted = state === 'completed' && !isCurrentEvaluation(job.returnvalue);
     const isFailed = state === 'failed';
 
     return {
       jobId: job.id ?? jobId,
-      state: state as JobStatusResponse['state'],
+      state: invalidCompleted ? 'failed' : state as JobStatusResponse['state'],
       correlationId: job.data?.correlationId,
-      result: state === 'completed' ? job.returnvalue : undefined,
-      error: isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
+      result: state === 'completed' && !invalidCompleted ? job.returnvalue : undefined,
+      error: invalidCompleted ? 'Evaluation incomplete or historical. Run a new evaluation.' : isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
       enqueuedAt: job.timestamp,
       finishedAt: job.finishedOn,
     };
@@ -395,14 +406,15 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     }
 
     const state = await job.getState();
+    const historical = state === 'completed' && !isCurrentGitHubCollection(job.returnvalue);
     const isFailed = state === 'failed';
 
     return {
       jobId: job.id ?? jobId,
-      state: state as GithubJobStatusResponse['state'],
+      state: historical ? 'unknown' : state as GithubJobStatusResponse['state'],
       correlationId: job.data?.correlationId,
-      result: state === 'completed' ? job.returnvalue : undefined,
-      error: isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
+      result: state === 'completed' && !historical ? job.returnvalue : undefined,
+      error: historical ? 'Historical GitHub collection is unverified.' : isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
       enqueuedAt: job.timestamp,
       finishedAt: job.finishedOn,
     };
@@ -465,14 +477,15 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     }
 
     const state = await job.getState();
+    const historical = state === 'completed';
     const isFailed = state === 'failed';
 
     return {
       jobId: job.id ?? jobId,
-      state: state as EmailJobStatusResponse['state'],
+      state: historical ? 'unknown' : state as EmailJobStatusResponse['state'],
       correlationId: job.data?.correlationId,
-      result: state === 'completed' ? job.returnvalue : undefined,
-      error: isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
+      error: historical ? 'Historical email result does not confirm delivery. Reconcile before retrying.'
+        : isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
       enqueuedAt: job.timestamp,
       finishedAt: job.finishedOn,
     };
@@ -519,7 +532,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
    */
   async isRedisHealthy(): Promise<RedisHealthResult> {
     if (!this.redisClient) {
-      return { status: 'unreachable', error: 'Redis client not initialized' };
+      return legacyQueuesAvailable() ? { status: 'unreachable' } : { status: 'disabled' };
     }
 
     const start = Date.now();

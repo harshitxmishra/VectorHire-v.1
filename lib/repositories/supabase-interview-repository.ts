@@ -16,7 +16,7 @@ export class SupabaseInterviewRepository implements InterviewRepository {
     if (error) {
       throw new Error(`Database error fetching interviews: ${error.message}`);
     }
-    return data ?? [];
+    return (data ?? []).map((record) => ({ ...record, booking_status: 'unverified' }));
   }
 
   async findById(id: number): Promise<Interview | null> {
@@ -42,7 +42,7 @@ export class SupabaseInterviewRepository implements InterviewRepository {
     if (error) {
       throw new Error(`Database error fetching interviews for candidate ${candidateId}: ${error.message}`);
     }
-    return data ?? [];
+    return (data ?? []).map((record) => ({ ...record, booking_status: 'unverified' }));
   }
 
   async create(input: CreateInterviewData): Promise<Interview> {
@@ -63,6 +63,7 @@ export class SupabaseInterviewRepository implements InterviewRepository {
       .from('interviews')
       .update({ status })
       .eq('id', id)
+      .eq('status', 'scheduled')
       .select('*, candidates(full_name, email)')
       .single();
 

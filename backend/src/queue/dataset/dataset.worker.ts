@@ -1,3 +1,4 @@
+import { LEGACY_FIXTURE_QUEUE_PREFIX, legacyQueuesAvailable } from '../legacy-queue-policy';
 import {
   Injectable,
   Logger,
@@ -33,6 +34,7 @@ export class DatasetWorker implements OnModuleInit, OnApplicationShutdown {
   ) {}
 
   onModuleInit() {
+    if (!legacyQueuesAvailable()) return;
     // Prune any stale temporary staged files on initialization
     pruneStaleStagedFiles();
 
@@ -45,6 +47,7 @@ export class DatasetWorker implements OnModuleInit, OnApplicationShutdown {
       },
       {
         connection: this.redisClient,
+        prefix: LEGACY_FIXTURE_QUEUE_PREFIX,
         concurrency: 5,
       }
     );

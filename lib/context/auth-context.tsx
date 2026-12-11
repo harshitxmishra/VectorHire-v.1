@@ -4,6 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { getSupabaseAuthClient } from '@/lib/supabase/auth-client';
 import { useRouter } from 'next/navigation';
 import type { Session } from '@supabase/supabase-js';
+import { WORKSPACE_HEADER, isWorkspaceId, type WorkspaceAccess, type WorkspaceMembership } from '@/lib/workspaces/access';
 
 export interface AuthUser {
   id: string;
@@ -20,32 +21,36 @@ interface AuthContextType {
   accessToken: string | null;
   loading: boolean;
   workspaceName: string;
+  workspaceId: string | null;
   signInWithPassword: (email: string, password: string) => Promise<{ error?: string }>;
   signUpWithPassword: (
     email: string,
     password: string,
     name: string
   ) => Promise<{ error?: string; requiresEmailConfirmation?: boolean }>;
-  signInWithDemo: () => Promise<{ error?: string }>;
   signOut: () => Promise<void>;
-  updateWorkspace: (name: string) => void;
-  updateUser: (updates: Partial<AuthUser>) => void;
+  selectWorkspace: (id?: string) => void;
+  workspaceOptions: WorkspaceMembership[];
+  workspaceError: string | null;
+  workspacePending: boolean;
+  updateUser: (updates: Partial<Pick<AuthUser, 'name'>>) => void;
   getAccessToken: () => Promise<string | null>;
 }
-
-const WORKSPACE_KEY = 'vectorhire_workspace_name';
 
 const AuthContext = createContext<AuthContextType>({
   user: null,
   session: null,
   accessToken: null,
   loading: true,
-  workspaceName: 'Enterprise Recruiting',
+  workspaceName: '',
+  workspaceId: null,
   signInWithPassword: async () => ({}),
   signUpWithPassword: async () => ({}),
-  signInWithDemo: async () => ({}),
   signOut: async () => {},
-  updateWorkspace: () => {},
+  selectWorkspace: () => {},
+  workspaceOptions: [],
+  workspaceError: null,
+  workspacePending: false,
   updateUser: () => {},
   getAccessToken: async () => null,
 });
@@ -54,7 +59,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
-  const [workspaceName, setWorkspaceName] = useState('Enterprise Recruiting');
+  const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess | null>(null);
+  const [workspaceOptions, setWorkspaceOptions] = useState<WorkspaceMembership[]>([]);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [workspacePending, setWorkspacePending] = useState(false);
+  const [workspaceRequest, setWorkspaceRequest] = useState<{ id?: string } | null>(null);
   const router = useRouter();
 
   const syncUserFromSession = useCallback((activeSession: Session | null) => {
@@ -65,7 +74,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         meta.full_name ||
         meta.name ||
         (activeSession.user.email ? activeSession.user.email.split('@')[0] : 'Recruiter');
-      const role = meta.role || 'Talent Acquisition';
+      const role = 'Signed in';
 
       setUser({
         id: activeSession.user.id,
@@ -77,29 +86,59 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       // Synchronize session cookie so server-side verifyServerAuth can read it as fallback
       if (typeof document !== 'undefined' && activeSession.access_token) {
-        document.cookie = `sb-access-token=${activeSession.access_token}; path=/; SameSite=Lax; max-age=604800`;
+        const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+        document.cookie = `sb-access-token=${activeSession.access_token}; path=/; SameSite=Lax; max-age=3600${secure}`;
       }
     } else {
       setUser(null);
       if (typeof document !== 'undefined') {
-        document.cookie = 'sb-access-token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+        document.cookie = 'sb-access-token=; path=/; max-age=0; SameSite=Lax';
+        document.cookie = 'vh-workspace=; path=/; max-age=0; SameSite=Lax';
       }
     }
   }, []);
 
   useEffect(() => {
-    // Load saved workspace name
-    if (typeof window !== 'undefined') {
-      try {
-        const savedWorkspace = localStorage.getItem(WORKSPACE_KEY);
-        if (savedWorkspace) {
-          setWorkspaceName(savedWorkspace);
-        }
-      } catch {
-        // Ignore localStorage access restrictions
-      }
-    }
+    const token = session?.access_token;
+    const subject = session?.user.id;
+    if (!token || !subject) return;
 
+    const abort = new AbortController();
+    setWorkspacePending(true);
+    setWorkspaceError(null);
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (workspaceRequest?.id) headers.set(WORKSPACE_HEADER, workspaceRequest.id);
+    const choose = workspaceRequest && !workspaceRequest.id;
+    fetch(choose ? '/api/workspace?choose=1' : '/api/workspace', { headers, signal: abort.signal })
+      .then(async (response) => {
+        const body = await response.json();
+        if (abort.signal.aborted) return;
+        if (!response.ok || body.id !== subject || typeof body.workspaceId !== 'string' || !isWorkspaceId(body.workspaceId)) {
+          setWorkspaceAccess(null);
+          setWorkspaceOptions(Array.isArray(body.workspaces) ? body.workspaces : []);
+          setWorkspaceError(body.error || 'Workspace access is unavailable.');
+          return;
+        }
+
+        const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+        document.cookie = `vh-workspace=${body.workspaceId}; path=/; SameSite=Lax${secure}`;
+        setWorkspaceAccess(body);
+        setWorkspaceOptions([]);
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) {
+          setWorkspaceAccess(null);
+          setWorkspaceOptions([]);
+          setWorkspaceError('Workspace access is unavailable.');
+        }
+      })
+      .finally(() => {
+        if (!abort.signal.aborted) setWorkspacePending(false);
+      });
+    return () => abort.abort();
+  }, [session?.access_token, session?.user.id, workspaceRequest]);
+
+  useEffect(() => {
     const supabase = getSupabaseAuthClient();
 
     if (!supabase) {
@@ -188,7 +227,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         options: {
           data: {
             full_name: name.trim(),
-            role: 'Talent Acquisition',
           },
         },
       });
@@ -214,46 +252,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const signInWithDemo = async (): Promise<{ error?: string }> => {
-    const supabase = getSupabaseAuthClient();
-    if (!supabase) {
-      return { error: 'Supabase client is not available.' };
-    }
-
-    try {
-      const res = await fetch('/api/auth/demo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-
-      const data = await res.json();
-
-      if (!res.ok || !data.ok || !data.session) {
-        return { error: data.error || 'Demo login failed.' };
-      }
-
-      // Set the returned session on the browser client
-      const { error: setSessionError } = await supabase.auth.setSession({
-        access_token: data.session.access_token,
-        refresh_token: data.session.refresh_token,
-      });
-
-      if (setSessionError) {
-        return { error: setSessionError.message };
-      }
-
-      const {
-        data: { session: updatedSession },
-      } = await supabase.auth.getSession();
-      syncUserFromSession(updatedSession);
-      return {};
-    } catch (err) {
-      return {
-        error: err instanceof Error ? err.message : 'Demo authentication failed.',
-      };
-    }
-  };
-
   const signOut = async () => {
     const supabase = getSupabaseAuthClient();
     if (supabase) {
@@ -263,26 +261,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Continue clearing state even if remote call fails
       }
     }
+    setWorkspaceAccess(null);
+    setWorkspaceRequest(null);
+    setWorkspaceOptions([]);
+    setWorkspaceError(null);
+    setWorkspacePending(false);
     syncUserFromSession(null);
     router.push('/login');
   };
 
-  const updateWorkspace = (name: string) => {
-    setWorkspaceName(name);
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(WORKSPACE_KEY, name);
-      } catch {
-        // Ignore
-      }
-    }
+  const selectWorkspace = (id?: string) => {
+    setWorkspaceAccess(null);
+    setWorkspacePending(true);
+    setWorkspaceRequest({ id });
   };
 
-  const updateUser = (updates: Partial<AuthUser>) => {
-    setUser((prev) => {
-      if (!prev) return null;
-      return { ...prev, ...updates };
-    });
+  const updateUser = (updates: Partial<Pick<AuthUser, 'name'>>) => {
+    setUser((previous) => previous ? { ...previous, ...updates } : null);
   };
 
   const getAccessToken = async (): Promise<string | null> => {
@@ -297,19 +292,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return null;
   };
 
+  const activeWorkspace = workspaceAccess?.id === user?.id ? workspaceAccess : null;
+
   return (
     <AuthContext.Provider
       value={{
-        user,
+        user: user ? { ...user, role: activeWorkspace?.role ?? user.role } : null,
         session,
         accessToken: session?.access_token || null,
         loading,
-        workspaceName,
+        workspaceName: activeWorkspace?.workspaceName ?? '',
+        workspaceId: activeWorkspace?.workspaceId ?? null,
         signInWithPassword,
         signUpWithPassword,
-        signInWithDemo,
         signOut,
-        updateWorkspace,
+        selectWorkspace,
+        workspaceOptions,
+        workspaceError,
+        workspacePending,
         updateUser,
         getAccessToken,
       }}
