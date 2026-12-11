@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Field, Select, Spinner, Title2, makeStyles, tokens } from '@fluentui/react-components';
+import type { FormEvent } from 'react';
+import { Button, Field, Input, Select, Spinner, Title2, makeStyles, tokens } from '@fluentui/react-components';
 import { MainLayout } from '@/components/layout/main-layout';
 import { JobRubricEditor } from '@/components/evidence/job-rubric-editor';
 import { useAuth } from '@/lib/context/auth-context';
@@ -9,7 +10,7 @@ import { fetchWithAuth, safeParseApiResponse } from '@/lib/utils/api-client';
 import { WORKSPACE_HEADER } from '@/lib/workspaces/access';
 import type { CandidateReadPage, CandidateSummary } from '@/lib/repositories/candidate-read-contract';
 import type { JobSummary, ReadPage } from '@/lib/repositories/recruitment-read-contract';
-import { mayShowComparisonEvidence } from '@/lib/evidence/recruiter-view';
+import { isEvidenceSearchQueryValid, mayShowComparisonEvidence } from '@/lib/evidence/recruiter-view';
 
 type Citation = {
   chunkId: string; versionId: string; sourceId: string; sourceType: string; sourceRef: string;
@@ -24,6 +25,7 @@ type ComparisonResponse = {
   candidates: { candidateId: number; reviewStatus: string; evaluationId?: string; competencies: { criterionKey: string; evidenceStatus: string; citations: EvaluationCitation[] }[] }[];
 };
 type InterviewResponse = { candidateId: number; repository: { citation: Citation; questions: string[] }[]; followUp: string | null };
+type SearchResponse = { mode: 'lexical' | 'semantic' | 'hybrid'; model: string | null; candidates: { candidateId: number; evidence: EvidenceLead[] }[] };
 type Tab = 'job' | 'dossier' | 'comparison' | 'interview' | 'search';
 
 const useStyles = makeStyles({
@@ -38,6 +40,7 @@ const useStyles = makeStyles({
   citation: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS, color: tokens.colorNeutralForeground3, overflowWrap: 'anywhere', fontSize: tokens.fontSizeBase200 },
   excerpt: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 },
   textInput: { boxSizing: 'border-box', width: '100%', minWidth: 0, padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`, border: `1px solid ${tokens.colorNeutralStroke1}`, borderRadius: tokens.borderRadiusMedium, backgroundColor: tokens.colorNeutralBackground1, color: tokens.colorNeutralForeground1, font: 'inherit' },
+  searchForm: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'end', gap: tokens.spacingHorizontalM, '@media (max-width: 480px)': { gridTemplateColumns: '1fr' } },
 });
 
 async function getJson<T>(url: string, workspaceId: string, init?: RequestInit): Promise<T> {
@@ -77,6 +80,10 @@ export function EvidenceWorkbench() {
   const [interviewPrep, setInterviewPrep] = useState<InterviewResponse | null>(null);
   const [interviewLoading, setInterviewLoading] = useState(false);
   const [interviewError, setInterviewError] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResult, setSearchResult] = useState<SearchResponse | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
 
   const selectedCandidate = useMemo(() => candidates.find((candidate) => String(candidate.id) === candidateId), [candidates, candidateId]);
 
@@ -149,6 +156,21 @@ export function EvidenceWorkbench() {
     } catch (error) { setInterviewError(error instanceof Error ? error.message : 'Repository interview preparation is unavailable.'); }
     finally { setInterviewLoading(false); }
   }, [candidateId, focus, jobId, workspaceId]);
+
+  const searchEvidence = useCallback(async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    if (!workspaceId || !isEvidenceSearchQueryValid(searchQuery)) { setSearchError('Enter a search phrase between 2 and 1,000 characters.'); return; }
+    setSearchResult(null); setSearchLoading(true); setSearchError('');
+    try {
+      const result = await getJson<SearchResponse>('/api/v1/evidence-intelligence/search', workspaceId, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: searchQuery.trim(), ...(jobId ? { jobId: Number(jobId) } : {}), mode: 'lexical', limit: 12 }),
+      });
+      if (result.mode !== 'lexical') throw new Error('Search returned an unexpected retrieval mode.');
+      setSearchResult(result);
+    } catch (error) { setSearchError(error instanceof Error ? error.message : 'Evidence search is unavailable.'); }
+    finally { setSearchLoading(false); }
+  }, [jobId, searchQuery, workspaceId]);
 
   return <MainLayout>
     <main className={css.page}>
@@ -243,7 +265,29 @@ export function EvidenceWorkbench() {
           <ol>{entry.questions.map((question) => <li key={question}>{question}</li>)}</ol>
         </article>)}
       </section>}
-      {tab === 'search' && <p role="status">Workspace evidence search is being connected.</p>}
+      {tab === 'search' && <section className={css.section} aria-labelledby="search-title">
+        <Title2 as="h2" id="search-title">Search candidate evidence</Title2>
+        <p>Describe the experience or work evidence you want to find. Results match indexed text within this workspace and the selected job.</p>
+        <p>Retrieval mode: lexical. Semantic query interpretation is not configured in this UI.</p>
+        <form className={css.searchForm} onSubmit={(event) => void searchEvidence(event)}>
+          <Field label="Search phrase"><Input value={searchQuery} maxLength={1000} onChange={(_, data) => { setSearchQuery(data.value); setSearchResult(null); }} placeholder="e.g. experience designing secure transaction systems" /></Field>
+          <Button type="submit" appearance="primary" disabled={searchLoading || !isEvidenceSearchQueryValid(searchQuery)}>{searchLoading ? 'Searching…' : searchResult ? 'Search again' : 'Search evidence'}</Button>
+        </form>
+        {searchLoading && <Spinner label="Searching current workspace evidence" />}
+        {searchError && <p role="alert">{searchError} <Button onClick={() => void searchEvidence()}>Retry</Button></p>}
+        {searchResult && searchResult.candidates.length === 0 && <p role="status">No current evidence matched this query. This is not evidence that candidates lack the competency.</p>}
+        {searchResult?.candidates.map((group) => <section className={css.section} key={group.candidateId}>
+          <h3>{candidates.find((candidate) => candidate.id === group.candidateId)?.full_name ?? `Candidate ${group.candidateId}`}</h3>
+          {group.evidence.some((item) => item.citation.collectionStatus === 'partial') && <p role="status">Some source collection is partial for this candidate.</p>}
+          <ul className={css.evidenceList}>{group.evidence.map((item) => <li className={css.evidence} key={item.citation.chunkId}>
+            <strong>{displaySource(item.citation)}{item.citation.collectionStatus === 'partial' ? ' · partial' : ''}</strong>
+            <p className={css.excerpt}>{item.excerpt}</p>
+            <div className={css.citation}><span>Revision {item.citation.revision}</span><span>Observed {new Date(item.citation.observedAt).toLocaleString()}</span>
+              {isSafeSourceUrl(item.citation.sourceRef) ? <a href={item.citation.sourceRef} target="_blank" rel="noreferrer">Open cited source</a> : <span>Source reference: {item.citation.sourceRef}</span>}
+            </div>
+          </li>)}</ul>
+        </section>)}
+      </section>}
     </main>
   </MainLayout>;
 }
