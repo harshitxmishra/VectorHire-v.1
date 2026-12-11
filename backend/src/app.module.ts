@@ -25,6 +25,7 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
 import { SensitiveReadsModule } from './sensitive-reads/sensitive-reads.module';
 import { RecruitmentWritesModule } from './recruitment-writes/recruitment-writes.module';
 import { AsyncJobsModule } from './async-jobs/async-jobs.module';
+import { EvidenceIntelligenceModule } from './evidence-intelligence/evidence-intelligence.module';
 
 @Module({
   imports: [
@@ -59,6 +60,7 @@ import { AsyncJobsModule } from './async-jobs/async-jobs.module';
     SensitiveReadsModule,
     RecruitmentWritesModule,
     AsyncJobsModule,
+    EvidenceIntelligenceModule,
   ],
   providers: [
     {

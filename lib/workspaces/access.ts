@@ -36,12 +36,12 @@ function workspaceRoute(path: string): string {
 }
 
 export function isScopedRecruitmentRoute(path: string): boolean {
-  return /^\/(?:candidate-directory|recruitment-reads|recruitment-writes|sensitive-reads|async-jobs)(?:\/|$)/.test(workspaceRoute(path));
+  return /^\/(?:candidate-directory|recruitment-reads|recruitment-writes|sensitive-reads|async-jobs|evidence-intelligence|evidence-evaluations)(?:\/|$)/.test(workspaceRoute(path));
 }
 
 export function requiresWorkspaceMutationBearer(path: string, method: string): boolean {
   return !['GET', 'HEAD', 'OPTIONS'].includes(method)
-    && /^\/(?:recruitment-writes|sensitive-reads|async-jobs)(?:\/|$)/.test(workspaceRoute(path));
+    && /^\/(?:recruitment-writes|sensitive-reads|async-jobs|evidence-evaluations|evidence-intelligence\/fixtures)(?:\/|$)/.test(workspaceRoute(path));
 }
 
 export function workspacePermissionForRequest(path: string, method: string): WorkspacePermission {

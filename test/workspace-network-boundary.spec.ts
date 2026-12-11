@@ -18,7 +18,7 @@ describe('workspace transport boundary', () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
-    for (const path of ['/api/candidates', '/api/candidates/1/parse-resume', '/api/v1/ai/evaluate', '/api/auth/google/callback', '/api/offer-access', '/api/v1/recruitment-writes/jobs', '/api/v1/async-jobs/dataset-import', '/api/v1/sensitive-reads/datasets']) {
+    for (const path of ['/api/candidates', '/api/candidates/1/parse-resume', '/api/v1/ai/evaluate', '/api/auth/google/callback', '/api/offer-access', '/api/v1/recruitment-writes/jobs', '/api/v1/async-jobs/dataset-import', '/api/v1/sensitive-reads/datasets', '/api/v1/evidence-intelligence/candidates/7/dossier', '/api/v1/evidence-evaluations/jobs/11/rubric']) {
       const response = await proxy(new NextRequest('http://localhost' + path, { headers: auth }));
       expect(response.status).toBe(503);
     }
@@ -77,6 +77,16 @@ describe('workspace transport boundary', () => {
     expect(await selected.json()).toEqual({
       id: user, email: 'synthetic@example.test', workspaceId: second, workspaceName: 'Fixture Two', role: 'recruiter',
     });
-    expect(io).toHaveBeenCalledTimes(4);
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
+    vi.stubEnv('VECTORHIRE_LOCAL_LEGACY_HTTP', 'false');
+    vi.stubEnv('SUPABASE_URL', '');
+    for (const path of ['/api/v1/evidence-intelligence/candidates/7/dossier', '/api/v1/evidence-evaluations/jobs/11/rubric']) {
+      const response = await proxy(new NextRequest('http://localhost' + path, {
+        headers: { ...auth, 'x-workspace-id': second },
+      }));
+      expect(response.headers.get('x-middleware-next')).toBe('1');
+    }
+    expect(io).toHaveBeenCalledTimes(8);
   });
 });

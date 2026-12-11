@@ -60,7 +60,7 @@ export class EvidenceIntelligenceController {
       vector.length !== (embeddings.model === MINILM_MODEL ? 384 : 768) || !vector.some((value) => value !== 0)))) {
       throw new BadRequestException('Fixture embeddings do not match the source chunks and model.');
     }
-    return this.repository.ingest(context(access, headers), {
+    return this.repository.ingest(context(access, { authorization: headers.authorization }), {
       candidateId: request.candidateId, jobId: request.jobId, sourceType: source.sourceType,
       sourceKey: source.sourceKey, sourceRef: source.sourceUrl ?? source.sourceKey, revision: source.sourceRevision,
       observedAt: source.observedAt, freshUntil: source.freshUntil, embeddingModel: embeddings?.model,
