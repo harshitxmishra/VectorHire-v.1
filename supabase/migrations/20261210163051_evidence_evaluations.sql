@@ -135,6 +135,7 @@ returns boolean language sql volatile security invoker set search_path = pg_cata
     left join workspace_internal.evidence_versions v on v.workspace_id = ch.workspace_id and v.id = ch.version_id
     left join workspace_internal.evidence_sources s on s.workspace_id = v.workspace_id and s.id = v.source_id
     where ch.id is null or s.id is null or v.id is distinct from s.current_version_id
+      or v.collection_status is distinct from 'complete'
       or v.id::text is distinct from p->>'versionId'
       or encode(ch.content_hash,'hex') is distinct from p->>'contentHash'
       or s.candidate_id <> p_row.candidate_id or (s.job_id is not null and s.job_id <> p_row.job_id)
@@ -195,7 +196,7 @@ begin
     raise exception 'Rubric is no longer current' using errcode = '40001';
   end if;
   for context_entry in
-    select ch.id, ch.body, ch.content_hash, v.id as version_id, v.fresh_until
+    select ch.id, ch.body, ch.content_hash, v.id as version_id, v.fresh_until, v.collection_status
     from unnest(p_context) with ordinality requested(id,position)
     join workspace_internal.evidence_chunks ch on ch.workspace_id = workspace and ch.id = requested.id
     join workspace_internal.evidence_versions v on v.workspace_id = workspace and v.id = ch.version_id
@@ -204,6 +205,10 @@ begin
       and (s.job_id is null or s.job_id = p_job_id)
     order by s.id, ch.id for share of s
   loop
+    -- Derive eligibility from the stored version, including for direct RPC callers.
+    if context_entry.collection_status is distinct from 'complete' then
+      raise exception 'Evaluation citations require complete evidence' using errcode = '22023';
+    end if;
     if context_entry.fresh_until <= clock_timestamp() then
       raise exception 'Evidence is no longer current' using errcode = '40001';
     end if;

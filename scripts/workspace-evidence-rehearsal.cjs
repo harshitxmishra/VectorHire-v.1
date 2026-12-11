@@ -1,0 +1,135 @@
+const assert = require('node:assert/strict');
+
+async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB, files, migration }) {
+  if (process.argv.includes('--phase-e-extensions')) {
+    await db.exec('create schema if not exists extensions; alter extension vector set schema extensions');
+  }
+  const vector = JSON.stringify([1, ...Array(767).fill(0)]);
+  await db.exec('alter default privileges in schema public grant execute on functions to anon, authenticated, service_role');
+  for (const suffix of ['_phase_e_evidence.sql', '_evidence_evaluations.sql']) {
+    const file = files.find((name) => name.endsWith(suffix));
+    assert(file, 'Missing migration ' + suffix);
+    try { await db.exec(migration(file)); } catch (error) { throw new Error('Evidence migration failed: ' + file, { cause: error }); }
+  }
+
+  const json = async (statement, values = []) => (await db.query(statement, values)).rows[0].result;
+  const asA = (action) => role('authenticated', userA, workspaceA, action);
+  const asB = (action) => role('authenticated', userB, workspaceB, action);
+  const quotes = {
+    complete: 'Implemented PostgreSQL transaction isolation.',
+    partial: 'Documented PostgreSQL transaction behavior.',
+    foreign: 'Tested PostgreSQL transaction isolation in another workspace.',
+    newer: 'Implemented PostgreSQL transaction retries.',
+  };
+  const ingest = ({ candidate = 1, key = 'fixture:resume', revision = 'r1', body = quotes.complete,
+    status = 'complete', age = 60, fresh = 60, sourceRef = key, sourceType = 'resume', embedding } = {}) =>
+    json("select public.phase_e_ingest_v1($1,null,$8,$2,$9,$3,now()-($6*interval '1 minute')," +
+      "now()+($7*interval '1 minute'),$4::jsonb,$10,$5) as result",
+      [candidate, key, revision, JSON.stringify([{ chunk_index: 0, body, embedding }]), status, age, fresh, sourceType, sourceRef,
+        embedding ? 'fixture-hash-768-v1' : null]);
+  const dossier = (id) => json('select public.phase_e_candidate_evidence_v1($1,null,12) as result', [id]);
+  const search = (query) => json("select public.phase_e_retrieve_v1($1,null,null,null,'lexical',null,null,12) as result", [query]);
+  const criteria = [{ key: 'sql', label: 'SQL', description: 'Database work', query: 'PostgreSQL' }];
+  const rubricRpc = (job, entries) =>
+    json('select public.job_evidence_rubric_v1($1,$2::jsonb) as result', [job, entries ? JSON.stringify(entries) : null]);
+  const record = (rubric, context, citations, candidate = 1, job = 1) =>
+    json('select public.record_evidence_evaluation_v1($1,$2,$3,$4::uuid[],$5::jsonb) as result',
+      [job, candidate, rubric, context, JSON.stringify([{ criterionKey: 'sql', citations }])]);
+  const read = (id) => json('select public.read_evidence_evaluation_v1($1,null,null) as result', [id]);
+  const review = (id) => json("select public.review_evidence_evaluation_v1($1,'approve') as result", [id]);
+  const citation = (source, quote) => ({ chunkId: source.chunk_ids[0], quote });
+
+  const grants = (await db.query(`
+    select n.nspname as schema, p.proname as name, p.prosecdef as definer,
+      has_function_privilege('anon', p.oid, 'EXECUTE') as anon,
+      has_function_privilege('authenticated', p.oid, 'EXECUTE') as authenticated,
+      has_function_privilege('service_role', p.oid, 'EXECUTE') as service
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.proname in ('phase_e_ingest_v1', 'phase_e_retrieve_v1',
+      'phase_e_candidate_evidence_v1', 'phase_e_evidence_snapshot_v1', 'job_evidence_rubric_v1',
+      'record_evidence_evaluation_v1', 'read_evidence_evaluation_v1', 'review_evidence_evaluation_v1')
+  `)).rows;
+  assert.equal(grants.length, 8);
+  assert(grants.every((rpc) => !rpc.definer && !rpc.anon && rpc.authenticated && !rpc.service));
+  await role('anon', null, workspaceA, async () => assert.rejects(dossier(1), { code: '42501' }));
+  await role('service_role', null, workspaceA, async () => assert.rejects(dossier(1), { code: '42501' }));
+  await role('authenticated', userA, workspaceA, async () => assert.rejects(ingest(), { code: '42501' }));
+  await role('authenticated', userA, workspaceA, async () => assert.rejects(
+    db.query('insert into workspace_internal.evidence_fixture_workspaces(workspace_id) values ($1)', [workspaceA]),
+    { code: '42501' }));
+  await db.query('insert into workspace_internal.evidence_fixture_workspaces(workspace_id) values ($1),($2)', [workspaceA, workspaceB]);
+  await db.query("update public.workspace_memberships set role='admin' where workspace_id=$1 and user_id=$2", [workspaceB, userB]);
+
+  let foreign;
+  let foreignRubric;
+  await asB(async () => {
+    foreign = await ingest({ candidate: 2, body: quotes.foreign });
+    foreignRubric = await rubricRpc(2, criteria);
+  });
+
+  let evaluation;
+  let first;
+  const beforeStatus = await json('select status as result from public.candidates where id=1');
+  await asA(async () => {
+    await assert.rejects(db.query('select * from workspace_internal.evidence_chunks'), { code: '42501' });
+    await assert.rejects(ingest({ candidate: 2 }), { code: 'P0002' });
+    await assert.rejects(ingest({ sourceType: 'source_code', sourceRef: 'https://github.com/example/repo/blob/main/index.ts' }), { code: '22023' });
+    first = await ingest();
+    const repeat = await ingest();
+    assert.equal(repeat.created, false);
+    assert.equal(repeat.version_id, first.version_id);
+    assert.deepEqual(repeat.chunk_ids, first.chunk_ids);
+    await assert.rejects(ingest({ status: 'partial' }), { code: '23505' });
+    const partial = await ingest({ key: 'fixture:partial', body: quotes.partial, status: 'partial' });
+    const expired = await ingest({ key: 'fixture:expired', age: 180, fresh: -60 });
+    const visible = await dossier(1);
+    assert.deepEqual(new Map(visible.map((hit) => [hit.id, hit.collection_status])),
+      new Map([[first.chunk_ids[0], 'complete'], [partial.chunk_ids[0], 'partial']]));
+    assert.deepEqual(new Set((await search('PostgreSQL')).map((hit) => hit.id)),
+      new Set([first.chunk_ids[0], partial.chunk_ids[0]]));
+    await assert.rejects(dossier(2), { code: 'P0002' });
+
+    const publicRubric = await rubricRpc(1, criteria);
+    assert.deepEqual(await rubricRpc(1, criteria), publicRubric);
+    const missing = await record(publicRubric.id, [], []);
+    assert.equal(missing.state, 'pending_review');
+    assert.deepEqual(missing.findings, [{ criterionKey: 'sql', status: 'missing_evidence', citations: [] }]);
+    await assert.rejects(record(publicRubric.id, foreign.chunk_ids, [citation(foreign, quotes.foreign)]), { code: 'P0002' });
+    await assert.rejects(record(publicRubric.id, expired.chunk_ids, [citation(expired, quotes.complete)]), { code: '40001' });
+    await assert.rejects(record(publicRubric.id, first.chunk_ids, [citation(first, 'Fabricated PostgreSQL quote.')]), { code: '22023' });
+    await assert.rejects(record(publicRubric.id, [], [citation(first, quotes.complete)]), { code: '22023' });
+    await assert.rejects(record(publicRubric.id, partial.chunk_ids, [citation(partial, quotes.partial)]),
+      { code: '22023' }, 'A direct RPC must reject partial evidence');
+    evaluation = await record(publicRubric.id, first.chunk_ids, [citation(first, quotes.complete)]);
+    assert.equal(evaluation.version, missing.version + 1);
+    assert.equal(evaluation.state, 'pending_review');
+    assert.equal(evaluation.findings[0].status, 'evidence_found');
+    assert.equal(evaluation.context[0].versionId, first.version_id);
+    assert.equal((await record(publicRubric.id, first.chunk_ids, [citation(first, quotes.complete)])).id, evaluation.id);
+    assert.equal((await review(evaluation.id)).state, 'approved');
+    const replacement = await ingest({ revision: 'r2', body: quotes.newer, age: 30, embedding: JSON.parse(vector) });
+    assert.notEqual(replacement.version_id, first.version_id);
+    assert.equal(replacement.source_id, first.source_id);
+    assert.equal(replacement.current, true);
+    for (const mode of ['semantic', 'hybrid']) {
+      const ranked = await json('select public.phase_e_retrieve_v1($1,1,null,null,$2,$3,$4,12) as result',
+        ['PostgreSQL', mode, 'fixture-hash-768-v1', vector]);
+      assert.equal(ranked[0].id, replacement.chunk_ids[0]);
+      assert.equal(ranked[0].semantic_rank, 1);
+    }
+    assert(!((await dossier(1)).some((hit) => hit.id === first.chunk_ids[0])));
+    assert.equal((await read(evaluation.id)).current, false);
+    await assert.rejects(review(evaluation.id), { code: '40001' });
+    await assert.rejects(record(publicRubric.id, first.chunk_ids, [citation(first, quotes.complete)]), { code: 'P0002' });
+  });
+  await asB(async () => {
+    await assert.rejects(read(evaluation.id), { code: 'P0002' });
+    await assert.rejects(dossier(1), { code: 'P0002' });
+    await assert.rejects(record(foreignRubric.id, first.chunk_ids, [citation(first, quotes.complete)], 2, 2), { code: 'P0002' });
+  });
+  await role('authenticated', userB, workspaceA, async () => assert.rejects(search('PostgreSQL'), { code: '42501' }));
+  assert.equal(await json('select status as result from public.candidates where id=1'), beforeStatus);
+  console.log('Phase E SQL passed: grants, fixture gate, tenant isolation, immutable evidence versions, citations, and stale review denial.');
+}
+
+module.exports = { rehearseEvidence };

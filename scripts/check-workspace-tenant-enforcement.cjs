@@ -15,6 +15,9 @@ const testTools = process.argv[2];
 if (!testTools) throw Error('Pass the directory containing isolated PostgreSQL test dependencies.');
 const packagePath = (name) => path.resolve(testTools, 'node_modules', name);
 const native = process.argv.includes('--native-windows');
+const evidence = process.argv.includes('--phase-e');
+const foundations = evidence || process.argv.includes('--foundations');
+if (evidence && native) throw Error('Phase E rehearsal requires the PGlite pgvector fixture.');
 
 async function openDatabase() {
   if (!native) {
@@ -228,7 +231,7 @@ async function main() {
     });
 
 
-    if (process.argv.includes('--candidate-reads') || (process.argv.includes('--domain-reads') || process.argv.includes('--foundations'))) {
+    if (process.argv.includes('--candidate-reads') || process.argv.includes('--domain-reads') || foundations) {
       const candidateSql = migration(files.find((name) => name.endsWith('_candidate_read_projection.sql')));
       const evaluation = {
         evaluationVersion: 2, score: 92, calibrated_score: 92, verdict: 'STRONG_HIRE',
@@ -328,7 +331,7 @@ async function main() {
       console.log('Candidate read SQL passed: 1,200 assigned synthetic records, 600 eligible scores, exact counts and workspace denial.');
     }
 
-    if ((process.argv.includes('--domain-reads') || process.argv.includes('--foundations'))) {
+    if (process.argv.includes('--domain-reads') || foundations) {
       const domainSql = migration(files.find((name) => name.endsWith('_workspace_domain_reads.sql')));
       await db.query("update public.workspace_memberships set status='active' where user_id=$1", [userA]);
       await db.exec(domainSql);
@@ -460,9 +463,14 @@ async function main() {
       console.log('T2b SQL passed: workspace metrics, bounded related reads, parent checks, field restrictions and historical match hold.');
     }
 
-    if (process.argv.includes('--foundations')) {
+    if (foundations) {
       const { rehearseFoundations } = require('./workspace-foundations-rehearsal.cjs');
       await rehearseFoundations({ db, connect, role, userA, userB, workspaceA, workspaceB, files, migration });
+    }
+
+    if (evidence) {
+      const { rehearseEvidence } = require('./workspace-evidence-rehearsal.cjs');
+      await rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB, files, migration });
     }
 
     if (connect) {
