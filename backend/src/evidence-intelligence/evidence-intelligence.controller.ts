@@ -12,6 +12,9 @@ import { entityId, evidenceModel, limitQuery, MINILM_MODEL, pathId, searchBody, 
 import { EvidenceIntelligenceRepository } from './evidence-intelligence.repository';
 import { EvidenceIntelligenceService } from './evidence-intelligence.service';
 import { embedLocally } from './local-embedding';
+import { read_file_chunk } from '@/lib/services/repo-interrogator';
+import { extractTextFromBase64 } from '@/lib/services/resume-service';
+import { localPrivateClient } from '@/lib/supabase/local-private-client';
 
 const dossierQuery = z.object({ jobId: pathId.optional(), limit: limitQuery.optional() }).strict();
 const questionsInput = z.object({ focus: z.string().trim().min(2).max(320), jobId: entityId.optional() }).strict();
@@ -19,6 +22,16 @@ const compareInput = z.object({
   candidateIds: z.array(entityId).min(2).max(6).refine((ids) => new Set(ids).size === ids.length),
 }).strict();
 const invalidationBody = z.strictObject({ chunkId: z.uuid(), model: evidenceModel });
+const resumeInput = z.strictObject({ candidateId: entityId, jobId: entityId.optional(), documentId: z.uuid() });
+const repositoryInput = z.strictObject({
+  candidateId: entityId, jobId: entityId.optional(),
+  owner: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/),
+  repository: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/),
+  commitSha: z.string().regex(/^[0-9a-f]{40}$/),
+  path: z.string().max(150).regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
+    .refine((path) => !path.split('/').some((part) => part === '.' || part === '..')),
+  firstLine: z.number().int().min(1).max(100000).default(1),
+});
 const ingestionBody = z.object({
   candidateId: entityId,
   jobId: entityId.optional(),
@@ -55,13 +68,75 @@ export class EvidenceIntelligenceController {
     @Inject(EvidenceIntelligenceService) private readonly intelligence: EvidenceIntelligenceService,
   ) {}
 
+  @Post('fixtures/resume')
+  @Header('Cache-Control', 'private, no-store')
+  async ingestResume(@CurrentUser() access: WorkspaceAccess, @Headers() headers: Record<string, string | undefined>, @Body() body: unknown) {
+    requireLocalIntake();
+    if (process.env.VECTORHIRE_LOCAL_RESUME_EXTRACTION !== 'true') {
+      throw new ServiceUnavailableException('Resume extraction is disabled.');
+    }
+    const scope = context(access, { authorization: headers.authorization });
+    if (access.role !== 'owner' && access.role !== 'admin') throw new ForbiddenException('Workspace administrator required.');
+    const { candidateId, jobId, documentId } = parse(resumeInput, body);
+    const id = documentId.toLowerCase();
+    await this.repository.authorizeResume(scope, candidateId, jobId, id);
+    let content: string;
+    let digest: string;
+    try {
+      const { client } = localPrivateClient();
+      const key = `${access.workspaceId}/candidates/${candidateId}/${id}`;
+      const { data, error } = await client.storage.from('documents').download(key);
+      if (error || !data || data.size < 5 || data.size > 5 * 1024 * 1024) throw new Error();
+      const buffer = Buffer.from(await data.arrayBuffer());
+      if (buffer.subarray(0, 5).toString('ascii') !== '%PDF-') throw new Error();
+      digest = createHash('sha256').update(buffer).digest('hex');
+      content = await extractTextFromBase64(buffer.toString('base64'), 'application/pdf');
+    } catch {
+      throw new ServiceUnavailableException('Private PDF download or extraction failed.');
+    }
+    return this.ingestSource(scope, parse(ingestionBody, {
+      candidateId, jobId, generateEmbeddings: true,
+      source: { sourceType: 'resume', sourceKey: `document:${id}`, sourceRevision: `sha256:${digest}`,
+        observedAt: new Date().toISOString(), content },
+    }), id);
+  }
+
+  @Post('fixtures/repository')
+  @Header('Cache-Control', 'private, no-store')
+  async ingestRepository(@CurrentUser() access: WorkspaceAccess, @Headers() headers: Record<string, string | undefined>, @Body() body: unknown) {
+    requireLocalIntake();
+    if (process.env.VECTORHIRE_LOCAL_PUBLIC_GITHUB_INTAKE !== 'true') {
+      throw new ServiceUnavailableException('Public repository collection is disabled.');
+    }
+    const scope = context(access, { authorization: headers.authorization });
+    if (access.role !== 'owner' && access.role !== 'admin') throw new ForbiddenException('Workspace administrator required.');
+    const { candidateId, jobId, owner, repository, commitSha, path, firstLine } = parse(repositoryInput, body);
+    // Check candidate, job and fixture permissions before starting a collector.
+    await this.repository.missingEmbeddings(scope, candidateId, jobId, ['0'.repeat(64)]);
+    let collected: Awaited<ReturnType<typeof read_file_chunk>>;
+    try {
+      collected = await read_file_chunk(owner, repository, path, firstLine, firstLine + 39, commitSha);
+    } catch {
+      throw new ServiceUnavailableException('Pinned public repository excerpt is unavailable.');
+    }
+    return this.ingest(access, headers, {
+      candidateId, jobId, generateEmbeddings: true,
+      source: { sourceType: 'source_code', owner, repository, commitSha, path, firstLine,
+        visibility: 'public', collectionStatus: 'complete', observedAt: new Date().toISOString(), content: collected.content },
+    });
+  }
+
   @Post('fixtures')
   @Header('Cache-Control', 'private, no-store')
   async ingest(@CurrentUser() access: WorkspaceAccess, @Headers() headers: Record<string, string | undefined>, @Body() body: unknown) {
     requireLocalIntake();
     const scope = context(access, { authorization: headers.authorization });
     const request = parse(ingestionBody, body);
-    if (request.generateEmbeddings && access.role !== 'owner' && access.role !== 'admin') {
+    return this.ingestSource(scope, request);
+  }
+
+  private async ingestSource(scope: ReturnType<typeof context>, request: z.infer<typeof ingestionBody>, documentId?: string) {
+    if (request.generateEmbeddings && scope.access.role !== 'owner' && scope.access.role !== 'admin') {
       throw new ForbiddenException('Embedding generation during intake requires a workspace administrator.');
     }
     let source: ReturnType<typeof normalizeEvidenceSource>;
@@ -88,6 +163,7 @@ export class EvidenceIntelligenceController {
       observedAt: source.observedAt, freshUntil: source.freshUntil,
       embeddingModel: request.generateEmbeddings ? MINILM_MODEL : embeddings?.model,
       requireIndexed: request.generateEmbeddings,
+      documentId,
       chunks: source.chunks.map((chunk, index) => ({
         ...chunk, embedding: request.generateEmbeddings
           ? missingVectors.has(digests[index]) ? storageVector(missingVectors.get(digests[index])!, MINILM_MODEL) : undefined

@@ -5,6 +5,7 @@ import type { FormEvent } from 'react';
 import { Button, Field, Input, Select, Spinner, Title2, makeStyles, tokens } from '@fluentui/react-components';
 import { MainLayout } from '@/components/layout/main-layout';
 import { JobRubricEditor } from '@/components/evidence/job-rubric-editor';
+import { SourceIntake } from './source-intake';
 import { useAuth } from '@/lib/context/auth-context';
 import { fetchWithAuth, safeParseApiResponse } from '@/lib/utils/api-client';
 import { WORKSPACE_HEADER } from '@/lib/workspaces/access';
@@ -68,14 +69,17 @@ function freshnessLabel(citation: Citation): string {
   return status === 'current' ? 'Current' : status === 'stale' ? 'Stale' : 'Freshness unknown';
 }
 
-export function EvidenceWorkbench({ initialJobId }: { initialJobId?: string }) {
+type IntakeOptions = { resume: boolean; repository: boolean };
+
+export function EvidenceWorkbench({ initialJobId, intake }: { initialJobId?: string; intake?: IntakeOptions }) {
   const { user, workspaceId, workspacePending } = useAuth();
   if (workspacePending) return <MainLayout><Spinner label="Loading workspace" /></MainLayout>;
   if (!user || !workspaceId) return <MainLayout><p>Select an active workspace in Settings.</p></MainLayout>;
-  return <ScopedWorkbench key={JSON.stringify([user.id, workspaceId, initialJobId])} workspaceId={workspaceId} initialJobId={initialJobId} />;
+  return <ScopedWorkbench key={JSON.stringify([user.id, workspaceId, initialJobId])} workspaceId={workspaceId}
+    initialJobId={initialJobId} intake={user.role === 'owner' || user.role === 'admin' ? intake : undefined} />;
 }
 
-function ScopedWorkbench({ workspaceId, initialJobId }: { workspaceId: string; initialJobId?: string }) {
+function ScopedWorkbench({ workspaceId, initialJobId, intake }: { workspaceId: string; initialJobId?: string; intake?: IntakeOptions }) {
   const css = useStyles();
   const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [candidates, setCandidates] = useState<CandidateSummary[]>([]);
@@ -283,6 +287,9 @@ function ScopedWorkbench({ workspaceId, initialJobId }: { workspaceId: string; i
       {contextReady && tab === 'job' && jobId && <JobRubricEditor jobId={Number(jobId)} />}
       {contextReady && tab === 'job' && !jobId && <p role="status">{initialJobId ? 'The linked job is unavailable. Choose a job from your workspace.' : 'Choose a job to view its rubric.'}</p>}
       {contextReady && tab === 'dossier' && <section className={css.section} aria-labelledby="dossier-title">
+        {candidateId && intake && (intake.resume || intake.repository) && <SourceIntake key={`${jobId}:${candidateId}`}
+          workspaceId={workspaceId} candidateId={Number(candidateId)} jobId={jobId ? Number(jobId) : undefined}
+          enabled={intake} />}
         <Title2 as="h2" id="dossier-title">Candidate evidence dossier</Title2>
         <p>{selectedCandidate ? `${selectedCandidate.full_name} · ${jobId ? jobs.find((job) => String(job.id) === jobId)?.title ?? 'Selected job' : 'All linked jobs'}` : 'Select a candidate.'}</p>
         <div><Button appearance="primary" disabled={dossierLoading || !workspaceId || !candidateId} onClick={() => void loadDossier()}>{dossierLoading ? 'Loading evidence…' : dossier ? 'Refresh evidence' : 'Load evidence'}</Button></div>

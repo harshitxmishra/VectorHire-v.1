@@ -51,16 +51,16 @@ const memInterrogationCache = new Map<
   { result: RepoInterrogationResult; expiresAt: number }
 >();
 
-async function ghFetchWithAuth(url: string): Promise<any> {
+async function ghFetchWithAuth(url: string, publicOnly = false): Promise<any> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'VectorHire-Repo-Interrogator',
   };
-  if (process.env.GITHUB_TOKEN) {
+  if (!publicOnly && process.env.GITHUB_TOKEN) {
     headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
 
-  const res = await fetch(url, { headers });
+  const res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(8000) });
   if (!res.ok) {
     const errorText = await res.text().catch(() => '');
     const isRateLimit = res.status === 403 || res.status === 429;
@@ -149,16 +149,20 @@ export async function read_file_chunk(
   repo: string,
   filePath: string,
   startLine = 1,
-  endLine = 150
+  endLine = 150,
+  pinnedCommit?: string,
 ): Promise<FileChunkResult> {
   // Cap at 150 lines per call to control token budget
   const actualStart = Math.max(1, startLine);
   const actualEnd = Math.min(actualStart + 149, Math.max(actualStart, endLine));
 
   try {
-    const data = await ghFetchWithAuth(
-      `https://api.github.com/repos/${owner}/${repo}/contents/${filePath.split('/').map(encodeURIComponent).join('/')}`
-    );
+    const path = filePath.split('/').map(encodeURIComponent).join('/');
+    const ref = pinnedCommit ? '?ref=' + encodeURIComponent(pinnedCommit) : '';
+    const data = await ghFetchWithAuth(`https://api.github.com/repos/${owner}/${repo}/contents/${path}${ref}`, !!pinnedCommit);
+    if (pinnedCommit && (data?.type !== 'file' || data.path !== filePath || data.submodule_git_url)) {
+      throw new Error('Pinned source is not a repository file.');
+    }
     if (data?.encoding === 'base64' && data.content) {
       const fullText = Buffer.from(data.content, 'base64').toString('utf-8');
       const lines = fullText.split(/\r?\n/);

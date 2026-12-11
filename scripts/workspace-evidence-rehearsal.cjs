@@ -27,6 +27,7 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
   }
   await apply('_evidence_embedding_lifecycle.sql');
   await apply('_evidence_embedding_preflight.sql');
+  await apply('_evidence_resume_authorization.sql');
   assert.deepEqual((await db.query("select model,embedding::text as vector from workspace_internal.evidence_embeddings where workspace_id=$1", [workspaceA])).rows,
     [{ model: 'fixture-hash-768-v1', vector }]);
 
@@ -70,9 +71,9 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
     where n.nspname = 'public' and p.proname in ('phase_e_ingest_v1', 'phase_e_retrieve_v1',
       'phase_e_candidate_evidence_v1', 'phase_e_evidence_snapshot_v1', 'job_evidence_rubric_v1', 'phase_e_invalidate_embedding_v1',
       'record_evidence_evaluation_v1', 'read_evidence_evaluation_v1', 'review_evidence_evaluation_v1',
-      'phase_e_missing_embeddings_v1', 'phase_e_ingest_indexed_v1')
+      'phase_e_missing_embeddings_v1', 'phase_e_ingest_indexed_v1', 'phase_e_authorize_resume_v1', 'phase_e_ingest_resume_v1')
   `)).rows;
-  assert.equal(grants.length, 11);
+  assert.equal(grants.length, 13);
   assert(grants.every((rpc) => !rpc.definer && !rpc.anon && rpc.authenticated && !rpc.service));
   await role('anon', null, workspaceA, async () => assert.rejects(dossier(1), { code: '42501' }));
   await role('service_role', null, workspaceA, async () => assert.rejects(dossier(1), { code: '42501' }));
@@ -81,6 +82,13 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
     db.query('insert into workspace_internal.evidence_fixture_workspaces(workspace_id) values ($1)', [workspaceA]),
     { code: '42501' }));
   await db.query('insert into workspace_internal.evidence_fixture_workspaces(workspace_id) values ($1),($2)', [workspaceA, workspaceB]);
+  const resumeId = 'ed000000-0000-4000-8000-000000000001';
+  await db.query("insert into workspace_internal.candidate_documents(id,workspace_id,candidate_id,kind) values ($1,$2,1,'resume')", [resumeId, workspaceA]);
+  const authorizeResume = () => db.query('select public.phase_e_authorize_resume_v1(1,null,$1)', [resumeId]);
+  await asA(authorizeResume);
+  await role('authenticated', userB, workspaceB, async () => assert.rejects(authorizeResume()));
+  await db.query('update workspace_internal.candidate_documents set revoked_at=now() where id=$1', [resumeId]);
+  await asA(async () => assert.rejects(authorizeResume(), { code: 'P0002' }));
   await db.query("update public.workspace_memberships set role='admin' where workspace_id=$1 and user_id=$2", [workspaceB, userB]);
 
   let foreign;
