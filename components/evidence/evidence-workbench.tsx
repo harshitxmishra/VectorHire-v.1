@@ -9,6 +9,7 @@ import { fetchWithAuth, safeParseApiResponse } from '@/lib/utils/api-client';
 import { WORKSPACE_HEADER } from '@/lib/workspaces/access';
 import type { CandidateReadPage, CandidateSummary } from '@/lib/repositories/candidate-read-contract';
 import type { JobSummary, ReadPage } from '@/lib/repositories/recruitment-read-contract';
+import { mayShowComparisonEvidence } from '@/lib/evidence/recruiter-view';
 
 type Citation = {
   chunkId: string; versionId: string; sourceId: string; sourceType: string; sourceRef: string;
@@ -17,6 +18,11 @@ type Citation = {
 };
 type EvidenceLead = { citation: Citation; excerpt: string; retrieval: { score: number | null; lexicalRank: number | null; semanticRank: number | null } };
 type DossierResponse = { candidateId: number; jobId: number | null; evidence: EvidenceLead[] };
+type EvaluationCitation = { chunkId: string; quote: string };
+type ComparisonResponse = {
+  jobId: number; rubricId: string; rubricVersion: number; criteria: { key: string; label: string }[];
+  candidates: { candidateId: number; reviewStatus: string; evaluationId?: string; competencies: { criterionKey: string; evidenceStatus: string; citations: EvaluationCitation[] }[] }[];
+};
 type Tab = 'job' | 'dossier' | 'comparison' | 'interview' | 'search';
 
 const useStyles = makeStyles({
@@ -27,6 +33,7 @@ const useStyles = makeStyles({
   section: { display: 'grid', gap: tokens.spacingVerticalM },
   evidenceList: { display: 'grid', gap: tokens.spacingVerticalM, listStyle: 'none', padding: 0, margin: 0 },
   evidence: { display: 'grid', gap: tokens.spacingVerticalS, padding: tokens.spacingVerticalL, border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium, minWidth: 0 },
+  comparisonGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 22rem), 1fr))', gap: tokens.spacingHorizontalM },
   citation: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS, color: tokens.colorNeutralForeground3, overflowWrap: 'anywhere', fontSize: tokens.fontSizeBase200 },
   excerpt: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 },
 });
@@ -55,6 +62,11 @@ export function EvidenceWorkbench() {
   const [dossier, setDossier] = useState<DossierResponse | null>(null);
   const [dossierLoading, setDossierLoading] = useState(false);
   const [dossierError, setDossierError] = useState('');
+  const [compareIds, setCompareIds] = useState<number[]>([]);
+  const [comparison, setComparison] = useState<ComparisonResponse | null>(null);
+  const [comparisonSources, setComparisonSources] = useState<Record<number, Record<string, Citation>>>({});
+  const [comparisonLoading, setComparisonLoading] = useState(false);
+  const [comparisonError, setComparisonError] = useState('');
 
   const selectedCandidate = useMemo(() => candidates.find((candidate) => String(candidate.id) === candidateId), [candidates, candidateId]);
 
@@ -86,6 +98,33 @@ export function EvidenceWorkbench() {
     } catch (error) { setDossierError(error instanceof Error ? error.message : 'Candidate evidence is unavailable.'); }
     finally { setDossierLoading(false); }
   }, [candidateId, jobId, workspaceId]);
+
+  function toggleCompare(candidate: number) {
+    setCompareIds((current) => current.includes(candidate) ? current.filter((id) => id !== candidate)
+      : current.length < 6 ? [...current, candidate] : current);
+    setComparison(null);
+  }
+
+  const loadComparison = useCallback(async () => {
+    if (!workspaceId || !jobId || compareIds.length < 2 || compareIds.length > 6) {
+      setComparisonError('Select two to six candidates and a job.'); return;
+    }
+    setComparison(null); setComparisonSources({}); setComparisonError(''); setComparisonLoading(true);
+    try {
+      const base = `/api/v1/evidence-intelligence/candidates/`;
+      const result = await getJson<ComparisonResponse>(`/api/v1/evidence-intelligence/jobs/${jobId}/comparison`, workspaceId, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ candidateIds: compareIds }),
+      });
+      if (result.jobId !== Number(jobId) || result.candidates.some((row) => !compareIds.includes(row.candidateId))) throw new Error('Comparison response did not match the selected job and candidates.');
+      setComparison(result);
+      const sources = await Promise.allSettled(result.candidates.filter((row) => row.reviewStatus === 'approved').map(async (row) => {
+        const dossierResult = await getJson<DossierResponse>(`${base}${row.candidateId}/dossier?jobId=${jobId}&limit=30`, workspaceId);
+        return [row.candidateId, Object.fromEntries(dossierResult.evidence.map((item) => [item.citation.chunkId, item.citation]))] as const;
+      }));
+      setComparisonSources(Object.fromEntries(sources.flatMap((item) => item.status === 'fulfilled' ? [item.value] : [])));
+    } catch (error) { setComparisonError(error instanceof Error ? error.message : 'Approved comparison is unavailable.'); }
+    finally { setComparisonLoading(false); }
+  }, [compareIds, jobId, workspaceId]);
 
   return <MainLayout>
     <main className={css.page}>
@@ -130,7 +169,39 @@ export function EvidenceWorkbench() {
           </li>)}</ul>
         </> : null}
       </section>}
-      {tab === 'comparison' && <p role="status">Comparison workflow is being connected to approved evaluation records.</p>}
+      {tab === 'comparison' && <section className={css.section} aria-labelledby="comparison-title">
+        <Title2 as="h2" id="comparison-title">Evidence-backed comparison</Title2>
+        <p>Only current approved evaluations under the selected job rubric are compared. Excerpts are not a hiring recommendation.</p>
+        {!jobs.length || !candidates.length ? <p role="status">A job and candidates are required.</p> : <>
+          <fieldset><legend>Select up to six candidates (choose at least two)</legend>
+            <ul className={css.evidenceList}>{candidates.slice(0, 100).map((candidate) => <li key={candidate.id}>
+              <label><input type="checkbox" checked={compareIds.includes(candidate.id)} onChange={() => toggleCompare(candidate.id)} disabled={!compareIds.includes(candidate.id) && compareIds.length >= 6} /> {candidate.full_name}</label>
+            </li>)}</ul>
+          </fieldset>
+          <div><Button appearance="primary" disabled={comparisonLoading || compareIds.length < 2 || !jobId} onClick={() => void loadComparison()}>{comparisonLoading ? 'Loading approved evaluations…' : comparison ? 'Refresh comparison' : 'Compare approved evaluations'}</Button></div>
+        </>}
+        {comparisonLoading && <Spinner label="Checking current approved evaluations" />}
+        {comparisonError && <p role="alert">{comparisonError} <Button onClick={() => void loadComparison()}>Retry</Button></p>}
+        {comparison && <>
+          <p role="status">Rubric version {comparison.rubricVersion}. Candidates without a current approved evaluation remain unavailable.</p>
+          <div className={css.comparisonGrid}>{comparison.candidates.map((row) => <article className={css.evidence} key={row.candidateId}>
+            <h3>{candidates.find((candidate) => candidate.id === row.candidateId)?.full_name ?? `Candidate ${row.candidateId}`}</h3>
+            <p>{row.reviewStatus === 'approved' ? 'Approved evaluation' : `Unavailable for comparison · ${row.reviewStatus}`}</p>
+            {mayShowComparisonEvidence(row.reviewStatus) && row.competencies.map((competency) => <section key={competency.criterionKey}>
+              <strong>{comparison.criteria.find((criterion) => criterion.key === competency.criterionKey)?.label ?? competency.criterionKey}</strong>
+              <p>{competency.evidenceStatus === 'evidence_found' ? 'Evidence available' : 'Evidence unavailable'}</p>
+              {competency.citations.map((citation, index) => {
+                const source = comparisonSources[row.candidateId]?.[citation.chunkId];
+                return <blockquote key={`${citation.chunkId}-${index}`}>
+                  <p>“{citation.quote}”</p>
+                  {source ? <small>{displaySource(source)} · revision {source.revision} · {source.collectionStatus === 'partial' ? 'partial source' : 'complete source'}</small>
+                    : <small>Source details could not be loaded. Citation remains unverified in this view.</small>}
+                </blockquote>;
+              })}
+            </section>)}
+          </article>)}</div>
+        </>}
+      </section>}
       {tab === 'interview' && <p role="status">Repository-grounded interview preparation is being connected.</p>}
       {tab === 'search' && <p role="status">Workspace evidence search is being connected.</p>}
     </main>
