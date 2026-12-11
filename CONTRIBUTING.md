@@ -1,6 +1,8 @@
 # Contributing to VectorHire
 
-Use Node.js 22, pnpm 11 and npm. Run `pnpm install` and `npm --prefix backend ci`, then start `pnpm dev` and open `/preview` using its bundled fixtures. Application and backend tests run from the root with `pnpm test` and `pnpm run test:backend`. Use `pnpm run test:integration` for the Nest integration group. Keep real resumes, access tokens, provider logs and customer data out of fixtures.
+Use Node.js 22, pnpm 11.25.0 and npm. Run `pnpm install --frozen-lockfile` and `npm --prefix backend ci`, then start `pnpm dev --hostname 127.0.0.1` and open `/preview` using its bundled fixtures. Application and backend tests run from the root with `pnpm test` and `pnpm run test:backend`. Use `pnpm run test:integration` for the Nest integration group. Keep real resumes, access tokens, provider logs and customer data out of fixtures.
+
+The repository owner is reviewing the project license. See [repository governance](GOVERNANCE.md) for the current licensing and publication boundary.
 
 ## Isolated workspace development
 
