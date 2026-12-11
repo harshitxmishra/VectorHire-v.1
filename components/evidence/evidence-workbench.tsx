@@ -1,0 +1,138 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, Field, Select, Spinner, Title2, makeStyles, tokens } from '@fluentui/react-components';
+import { MainLayout } from '@/components/layout/main-layout';
+import { JobRubricEditor } from '@/components/evidence/job-rubric-editor';
+import { useAuth } from '@/lib/context/auth-context';
+import { fetchWithAuth, safeParseApiResponse } from '@/lib/utils/api-client';
+import { WORKSPACE_HEADER } from '@/lib/workspaces/access';
+import type { CandidateReadPage, CandidateSummary } from '@/lib/repositories/candidate-read-contract';
+import type { JobSummary, ReadPage } from '@/lib/repositories/recruitment-read-contract';
+
+type Citation = {
+  chunkId: string; versionId: string; sourceId: string; sourceType: string; sourceRef: string;
+  revision: string; collectionStatus: 'complete' | 'partial'; locator: string | null;
+  observedAt: string; freshUntil: string;
+};
+type EvidenceLead = { citation: Citation; excerpt: string; retrieval: { score: number | null; lexicalRank: number | null; semanticRank: number | null } };
+type DossierResponse = { candidateId: number; jobId: number | null; evidence: EvidenceLead[] };
+type Tab = 'job' | 'dossier' | 'comparison' | 'interview' | 'search';
+
+const useStyles = makeStyles({
+  page: { display: 'grid', gap: tokens.spacingVerticalL, paddingBlockEnd: tokens.spacingVerticalXXL },
+  header: { display: 'grid', gap: tokens.spacingVerticalS },
+  controls: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))', gap: tokens.spacingHorizontalM, padding: tokens.spacingVerticalL, border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusLarge },
+  tabs: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS, borderBottom: `1px solid ${tokens.colorNeutralStroke2}`, paddingBlockEnd: tokens.spacingVerticalS },
+  section: { display: 'grid', gap: tokens.spacingVerticalM },
+  evidenceList: { display: 'grid', gap: tokens.spacingVerticalM, listStyle: 'none', padding: 0, margin: 0 },
+  evidence: { display: 'grid', gap: tokens.spacingVerticalS, padding: tokens.spacingVerticalL, border: `1px solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium, minWidth: 0 },
+  citation: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS, color: tokens.colorNeutralForeground3, overflowWrap: 'anywhere', fontSize: tokens.fontSizeBase200 },
+  excerpt: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 },
+});
+
+async function getJson<T>(url: string, workspaceId: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  headers.set(WORKSPACE_HEADER, workspaceId);
+  const response = await fetchWithAuth(url, { ...init, headers, cache: 'no-store' });
+  return safeParseApiResponse<T>(response);
+}
+
+function displaySource(citation: Citation) {
+  return citation.locator ? `${citation.sourceType} · ${citation.locator}` : citation.sourceType;
+}
+
+export function EvidenceWorkbench() {
+  const css = useStyles();
+  const { workspaceId } = useAuth();
+  const [jobs, setJobs] = useState<JobSummary[]>([]);
+  const [candidates, setCandidates] = useState<CandidateSummary[]>([]);
+  const [jobId, setJobId] = useState('');
+  const [candidateId, setCandidateId] = useState('');
+  const [tab, setTab] = useState<Tab>('job');
+  const [directoryLoading, setDirectoryLoading] = useState(true);
+  const [directoryError, setDirectoryError] = useState('');
+  const [dossier, setDossier] = useState<DossierResponse | null>(null);
+  const [dossierLoading, setDossierLoading] = useState(false);
+  const [dossierError, setDossierError] = useState('');
+
+  const selectedCandidate = useMemo(() => candidates.find((candidate) => String(candidate.id) === candidateId), [candidates, candidateId]);
+
+  useEffect(() => {
+    if (!workspaceId) { setDirectoryLoading(false); setDirectoryError('Select an active workspace to view recruiter intelligence.'); return; }
+    const abort = new AbortController();
+    setDirectoryLoading(true); setDirectoryError('');
+    Promise.all([
+      getJson<ReadPage<JobSummary>>('/api/v1/recruitment-reads/jobs?page=1&limit=100', workspaceId, { signal: abort.signal }),
+      getJson<CandidateReadPage>('/api/v1/candidate-directory?page=1&limit=100&sortBy=full_name&sortOrder=asc', workspaceId, { signal: abort.signal }),
+    ]).then(([jobPage, candidatePage]) => {
+      if (abort.signal.aborted) return;
+      setJobs(jobPage.rows); setCandidates(candidatePage.candidates);
+      setJobId((current) => current || String(jobPage.rows[0]?.id ?? ''));
+      setCandidateId((current) => current || String(candidatePage.candidates[0]?.id ?? ''));
+    }).catch((error: unknown) => {
+      if (!abort.signal.aborted) setDirectoryError(error instanceof Error ? error.message : 'Workspace records are unavailable.');
+    }).finally(() => { if (!abort.signal.aborted) setDirectoryLoading(false); });
+    return () => abort.abort();
+  }, [workspaceId]);
+
+  const loadDossier = useCallback(async () => {
+    if (!workspaceId || !candidateId) { setDossierError('Choose a candidate in the active workspace.'); return; }
+    setDossier(null); setDossierLoading(true); setDossierError('');
+    const query = jobId ? `?jobId=${encodeURIComponent(jobId)}&limit=30` : '?limit=30';
+    try {
+      const result = await getJson<DossierResponse>(`/api/v1/evidence-intelligence/candidates/${candidateId}/dossier${query}`, workspaceId);
+      setDossier(result);
+    } catch (error) { setDossierError(error instanceof Error ? error.message : 'Candidate evidence is unavailable.'); }
+    finally { setDossierLoading(false); }
+  }, [candidateId, jobId, workspaceId]);
+
+  return <MainLayout>
+    <main className={css.page}>
+      <header className={css.header}>
+        <Title2 as="h1">Evidence workbench</Title2>
+        <p>Review workspace-scoped evidence and versioned job criteria. Evidence supports recruiter judgment; it does not make hiring decisions.</p>
+      </header>
+      <section className={css.controls} aria-label="Recruiter context">
+        <Field label="Job"><Select value={jobId} onChange={(_, data) => { setJobId(data.value); setDossier(null); }} disabled={directoryLoading || !jobs.length}>
+          {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title}</option>)}
+        </Select></Field>
+        <Field label="Candidate"><Select value={candidateId} onChange={(_, data) => { setCandidateId(data.value); setDossier(null); }} disabled={directoryLoading || !candidates.length}>
+          {candidates.map((candidate) => <option key={candidate.id} value={String(candidate.id)}>{candidate.full_name}</option>)}
+        </Select></Field>
+      </section>
+      {directoryLoading && <Spinner label="Loading jobs and candidates" />}
+      {directoryError && <p role="alert">{directoryError} <Button onClick={() => window.location.reload()}>Reload</Button></p>}
+      {!directoryLoading && !directoryError && (!jobs.length || !candidates.length) && <p role="status">Add a workspace job and candidate to begin. No example intelligence is shown here.</p>}
+      <nav className={css.tabs} aria-label="Recruiter workflows" role="tablist">
+        {([['job', 'Job rubric'], ['dossier', 'Candidate dossier'], ['comparison', 'Compare'], ['interview', 'Interview prep'], ['search', 'Evidence search']] as [Tab, string][]).map(([id, label]) =>
+          <Button key={id} role="tab" aria-selected={tab === id} appearance={tab === id ? 'primary' : 'subtle'} onClick={() => setTab(id)}>{label}</Button>)}
+      </nav>
+      {tab === 'job' && jobId && <JobRubricEditor jobId={Number(jobId)} />}
+      {tab === 'dossier' && <section className={css.section} aria-labelledby="dossier-title">
+        <Title2 as="h2" id="dossier-title">Candidate evidence dossier</Title2>
+        <p>{selectedCandidate ? `${selectedCandidate.full_name} · ${jobId ? jobs.find((job) => String(job.id) === jobId)?.title ?? 'Selected job' : 'All linked jobs'}` : 'Select a candidate.'}</p>
+        <div><Button appearance="primary" disabled={dossierLoading || !workspaceId || !candidateId} onClick={() => void loadDossier()}>{dossierLoading ? 'Loading evidence…' : dossier ? 'Refresh evidence' : 'Load evidence'}</Button></div>
+        {dossierLoading && <Spinner label="Retrieving current evidence" />}
+        {dossierError && <p role="alert">{dossierError} <Button onClick={() => void loadDossier()}>Retry</Button></p>}
+        {dossier && dossier.evidence.length === 0 && <p role="status">No current evidence is available for this selection. Missing or expired evidence is not inferred.</p>}
+        {dossier?.evidence.length ? <>
+          {dossier.evidence.some((item) => item.citation.collectionStatus === 'partial') && <p role="status">Partial evidence: at least one source collection was incomplete. Review the source details before relying on these excerpts.</p>}
+          <ul className={css.evidenceList}>{dossier.evidence.map((item) => <li className={css.evidence} key={item.citation.chunkId}>
+            <strong>{displaySource(item.citation)}{item.citation.collectionStatus === 'partial' ? ' · partial collection' : ''}</strong>
+            <p className={css.excerpt}>{item.excerpt}</p>
+            <div className={css.citation}>
+              <span>Revision {item.citation.revision}</span><span>Observed {new Date(item.citation.observedAt).toLocaleString()}</span>
+              <span>Fresh until {new Date(item.citation.freshUntil).toLocaleString()}</span>
+              {item.citation.locator && <span>{item.citation.locator}</span>}
+              <a href={item.citation.sourceRef} target="_blank" rel="noreferrer">Open cited source</a>
+            </div>
+          </li>)}</ul>
+        </> : null}
+      </section>}
+      {tab === 'comparison' && <p role="status">Comparison workflow is being connected to approved evaluation records.</p>}
+      {tab === 'interview' && <p role="status">Repository-grounded interview preparation is being connected.</p>}
+      {tab === 'search' && <p role="status">Workspace evidence search is being connected.</p>}
+    </main>
+  </MainLayout>;
+}

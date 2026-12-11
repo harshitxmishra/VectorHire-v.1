@@ -170,6 +170,7 @@ const navItems: NavItemConfig[] = [
   { label: 'Campaigns', href: '/hiring-campaigns', icon: <TargetArrow20Regular /> },
   { label: 'Candidates', href: '/candidates', icon: <People20Regular /> },
   { label: 'Job Descriptions', href: '/job-descriptions', icon: <DocumentText20Regular /> },
+  { label: 'Evidence Workbench', href: '/evidence-workbench', icon: <Sparkle20Regular /> },
   { label: 'Outbound Sourcing', href: '/sourcing', icon: <PersonSearch20Regular /> },
   { label: 'AI Evaluation', href: '/ai-evaluation', icon: <Sparkle20Regular /> },
   { label: 'GitHub Insights', href: '/github-insights', icon: <Code20Regular /> },
