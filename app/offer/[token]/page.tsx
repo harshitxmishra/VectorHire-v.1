@@ -113,6 +113,7 @@ export default function CandidateOfferPortalPage() {
 
   const [loading, setLoading] = useState(true);
   const [offer, setOffer] = useState<OfferLetter | null>(null);
+  const [workspaceName, setWorkspaceName] = useState('');
   const [downloadUrl, setDownloadUrl] = useState<string>('');
   const [isExpired, setIsExpired] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +132,7 @@ export default function CandidateOfferPortalPage() {
       })
       .then((data) => {
         setOffer(data.offer);
+        setWorkspaceName(data.workspaceName);
         setDownloadUrl(data.downloadUrl);
         setIsExpired(data.isExpired);
         setLoading(false);
@@ -233,7 +235,7 @@ export default function CandidateOfferPortalPage() {
           <div>
             <h1 className={styles.title}>Offer for {candidateName}</h1>
             <p style={{ color: tokens.colorNeutralForeground3, marginTop: 4 }}>
-              Congratulations! VectorHire is pleased to offer you the position of{' '}
+              Congratulations! {workspaceName} is pleased to offer you the position of{' '}
               <strong>{offer.role_title}</strong>.
             </p>
           </div>

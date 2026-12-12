@@ -12,10 +12,15 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const jdId = searchParams.get('job_description_id');
 
+    const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+    const workspaceId = await getVerifiedWorkspaceId();
     let query = supabase
       .from('sourced_prospects')
       .select('*')
       .order('created_at', { ascending: false });
+    if (workspaceId) {
+      query = query.eq('workspace_id', workspaceId);
+    }
 
     if (jdId) {
       query = query.eq('job_description_id', Number(jdId));

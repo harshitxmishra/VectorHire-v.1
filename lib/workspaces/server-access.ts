@@ -15,6 +15,7 @@ export type AccessDecision = { access: WorkspaceAccess } | AccessFailure;
 export interface WorkspaceAccessDependencies {
   identify(token: string): Promise<Identity | null>;
   memberships(userId: string, workspaceId?: string): Promise<WorkspaceMembership[]>;
+  provisionWorkspace?(identity: Identity): Promise<WorkspaceMembership[]>;
 }
 
 export async function authorizeWorkspace(
@@ -30,9 +31,13 @@ export async function authorizeWorkspace(
     const identity = await dependencies.identify(token);
     if (!identity) return { status: 401, message: 'A valid session is required.' };
 
-    const rows = await dependencies.memberships(identity.id, workspaceId?.toLowerCase());
-    const workspaces = rows.filter((row) => isWorkspaceRole(row.role) && isWorkspaceId(row.id)
+    let rows = await dependencies.memberships(identity.id, workspaceId?.toLowerCase());
+    let workspaces = rows.filter((row) => isWorkspaceRole(row.role) && isWorkspaceId(row.id)
       && (workspaceId === undefined || row.id === workspaceId.toLowerCase()));
+    if (!workspaces.length && workspaceId === undefined && dependencies.provisionWorkspace) {
+      rows = await dependencies.provisionWorkspace(identity);
+      workspaces = rows.filter((row) => isWorkspaceRole(row.role) && isWorkspaceId(row.id));
+    }
     if (!workspaces.length) return { status: 403, message: 'Active workspace membership is required.' };
     if (workspaces.length !== 1) {
       return { status: 409, message: 'Select a workspace.', workspaces };
@@ -98,5 +103,20 @@ const serverDependencies: WorkspaceAccessDependencies = {
         ? [{ id: row.workspace_id, name: workspace.name, role: row.role }]
         : [];
     });
+  },
+
+  async provisionWorkspace(identity) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!url || !key) throw new Error('Missing provisioning configuration');
+
+    const handle = identity.email ? identity.email.split('@')[0].trim() : '';
+    const workspaceName = handle ? `${handle.slice(0, 120)}'s Workspace` : 'My Workspace';
+    const { error } = await createClient(url, key, authOptions).rpc('provision_default_workspace', {
+      p_user_id: identity.id,
+      p_name: workspaceName,
+    });
+    if (error) throw new Error('Workspace provisioning failed');
+    return serverDependencies.memberships(identity.id);
   },
 };

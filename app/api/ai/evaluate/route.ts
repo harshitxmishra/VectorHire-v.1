@@ -42,11 +42,14 @@ export async function POST(req: Request) {
     let candidateRecord: any = null;
     if (body.candidate_id) {
       try {
-        const { data: cand } = await supabase
+        const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+        const workspaceId = await getVerifiedWorkspaceId();
+        let candQuery = supabase
           .from('candidates')
           .select('*')
-          .eq('id', body.candidate_id)
-          .single();
+          .eq('id', body.candidate_id);
+        if (workspaceId) candQuery = candQuery.eq('workspace_id', workspaceId);
+        const { data: cand } = await candQuery.single();
         candidateRecord = cand;
       } catch {
         // Non-fatal

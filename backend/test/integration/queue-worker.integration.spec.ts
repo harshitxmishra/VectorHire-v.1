@@ -1,3 +1,4 @@
+import { runWithWorkspace } from '@/lib/workspaces/request-context';
 import { completedEvaluation } from '../fixtures/evaluation';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueueService } from '../../src/queue/queue.service';
@@ -7,6 +8,8 @@ import { GithubWorker } from '../../src/queue/github/github.worker';
 import { EmailWorker } from '../../src/queue/email/email.worker';
 import { QUEUE_NAMES, JOB_NAMES } from '../../src/queue/queue.constants';
 import { Job } from 'bullmq';
+
+const workspaceId = '22222222-2222-4222-8222-222222222222';
 
 describe('Async Queue & Worker Integration Boundary', () => {
   describe('Queue Enqueueing Contract via QueueService', () => {
@@ -32,12 +35,12 @@ describe('Async Queue & Worker Integration Boundary', () => {
         correlationId: 'test-corr-ai-123',
       };
 
-      const job = await queueService.enqueueAiEvaluation(jobData);
+      const job = await runWithWorkspace(workspaceId, () => queueService.enqueueAiEvaluation(jobData));
 
       expect(job).toBeDefined();
       expect(mockAiQueue.add).toHaveBeenCalledWith(
         JOB_NAMES.AI_EVALUATE,
-        jobData,
+        { ...jobData, workspaceId },
         expect.objectContaining({
           attempts: 3,
           backoff: expect.objectContaining({
@@ -59,12 +62,12 @@ describe('Async Queue & Worker Integration Boundary', () => {
         correlationId: 'test-corr-email-456',
       };
 
-      const job = await queueService.enqueueEmailSend(emailData);
+      const job = await runWithWorkspace(workspaceId, () => queueService.enqueueEmailSend(emailData));
 
       expect(job).toBeDefined();
       expect(mockEmailQueue.add).toHaveBeenCalledWith(
         JOB_NAMES.EMAIL_SEND,
-        emailData,
+        { ...emailData, workspaceId },
         expect.any(Object),
       );
     });

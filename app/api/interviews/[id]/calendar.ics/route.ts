@@ -14,11 +14,14 @@ export async function GET(
       return NextResponse.json({ error: 'Invalid interview ID' }, { status: 400 });
     }
 
-    const { data: interview, error } = await supabase
+    const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+    const workspaceId = await getVerifiedWorkspaceId();
+    let interviewQuery = supabase
       .from('interviews')
       .select('*, candidates(full_name, email)')
-      .eq('id', interviewId)
-      .single();
+      .eq('id', interviewId);
+    if (workspaceId) interviewQuery = interviewQuery.eq('workspace_id', workspaceId);
+    const { data: interview, error } = await interviewQuery.single();
 
     if (error || !interview) {
       return NextResponse.json({ error: 'Interview not found' }, { status: 404 });

@@ -1,3 +1,5 @@
+import { isWorkspaceId } from '@/lib/workspaces/access';
+import { runWithWorkspace } from '@/lib/workspaces/request-context';
 import {
   Injectable,
   Logger,
@@ -32,7 +34,9 @@ export class EmailWorker implements OnModuleInit, OnApplicationShutdown {
     this.worker = new Worker<EmailJobData, EmailJobResult>(
       QUEUE_NAMES.EMAIL_PROCESSING,
       async (job: Job<EmailJobData, EmailJobResult>) => {
-        return this.processJob(job);
+        const workspaceId = job.data.workspaceId;
+        if (!workspaceId || !isWorkspaceId(workspaceId)) throw new UnrecoverableError('Job has no verified workspace.');
+        return runWithWorkspace(workspaceId, () => this.processJob(job));
       },
       {
         connection: this.redisClient,

@@ -1,4 +1,5 @@
 export interface AiEvaluationJobData {
+  workspaceId?: string;
   candidate_id?: number;
   full_name: string;
   college: string;

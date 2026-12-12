@@ -130,7 +130,7 @@ describe('SupabaseCandidateRepository', () => {
       update: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(),
-      single: vi.fn().mockResolvedValue({ data: { ...mockCandidate, status: 'Interview Eligible' }, error: null }),
+      maybeSingle: vi.fn().mockResolvedValue({ data: { ...mockCandidate, status: 'Interview Eligible' }, error: null }),
     };
     (supabase.from as any).mockReturnValue(mockQuery);
 
@@ -161,12 +161,16 @@ describe('SupabaseCandidateRepository', () => {
   it('should delete candidate by ID', async () => {
     const mockQuery = {
       delete: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockResolvedValue({ error: null }),
+      eq: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: { id: 1 }, error: null }),
     };
     (supabase.from as any).mockReturnValue(mockQuery);
 
     await repository.delete(1);
     expect(mockQuery.eq).toHaveBeenCalledWith('id', 1);
+    mockQuery.maybeSingle.mockResolvedValue({ data: null, error: null });
+    await expect(repository.delete(2)).rejects.toThrow('Candidate not found.');
   });
 
   it('should clear all candidates table', async () => {

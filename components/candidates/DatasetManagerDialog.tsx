@@ -98,7 +98,7 @@ export function DatasetManagerDialog({ open, onClose, onImported }: DatasetManag
 
   const loadHistory = useCallback(async () => {
     try {
-      const res = await fetchWithAuth('/api/v1/datasets');
+      const res = await fetchWithAuth('/api/datasets');
       if (res.ok) {
         const body = await safeParseApiResponse<DatasetUpload[]>(res);
         if (Array.isArray(body)) setHistory(body);
@@ -147,62 +147,11 @@ export function DatasetManagerDialog({ open, onClose, onImported }: DatasetManag
       formData.append('datasetName', datasetName || file.name);
       formData.append('uploadedBy', uploadedBy);
 
-      // 1. Try Next.js native import endpoint (direct Supabase connection)
-      let res = await fetchWithAuth('/api/candidates/import', { method: 'POST', body: formData });
-      if (!res.ok) {
-        res = await fetchWithAuth('/api/datasets/import', { method: 'POST', body: formData });
-      }
-      if (!res.ok) {
-        res = await fetchWithAuth('/api/v1/datasets/import', { method: 'POST', body: formData });
-      }
+      const response = await fetchWithAuth('/api/datasets/import', { method: 'POST', body: formData });
+      const result = await safeParseApiResponse<{ success?: boolean; inserted?: number; error?: string }>(response);
+      if (!response.ok || !result.success) throw new Error(result.error ?? 'Dataset import could not be confirmed.');
 
-      const body = await safeParseApiResponse<{
-        success?: boolean;
-        inserted?: number;
-        status?: string;
-        jobId?: string;
-        error?: string;
-      }>(res);
-
-      if (!res.ok && body.error) {
-        throw new Error(body.error);
-      }
-
-      let insertedCount = body.inserted ?? 0;
-      let finalMode = mode;
-
-      if (body.status === 'queued' && body.jobId) {
-        let attempts = 0;
-        const maxAttempts = 60;
-        let completed = false;
-
-        while (attempts < maxAttempts && !completed) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          attempts++;
-
-          const pollRes = await fetchWithAuth(`/api/v1/datasets/jobs/${body.jobId}`);
-          if (!pollRes.ok) continue;
-          const pollData = await safeParseApiResponse<{
-            state?: string;
-            error?: string;
-            result?: { totalCandidates?: number; mode?: 'append' | 'replace' };
-          }>(pollRes);
-
-          if (pollData.state === 'completed') {
-            insertedCount = pollData.result?.totalCandidates ?? 0;
-            finalMode = pollData.result?.mode ?? mode;
-            completed = true;
-          } else if (pollData.state === 'failed') {
-            throw new Error(pollData.error || 'Dataset import failed.');
-          }
-        }
-
-        if (!completed) {
-          throw new Error('Dataset import timed out. Please check history shortly.');
-        }
-      }
-
-      setSuccess(`Imported ${insertedCount} candidates (${finalMode}).`);
+      setSuccess(`Imported ${result.inserted ?? 0} candidates (${mode}).`);
       setFile(null);
       setPreviewRows([]);
       setPreviewHeaders([]);

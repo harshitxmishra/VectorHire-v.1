@@ -1,6 +1,7 @@
 import { EmailType } from '@/lib/services/email-service';
 
 export interface EmailJobData {
+  workspaceId?: string;
   candidateIds: number[];
   type: EmailType;
   force?: boolean;

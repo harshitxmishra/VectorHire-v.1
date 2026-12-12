@@ -1,8 +1,10 @@
 import { supabase } from '@/lib/supabase/client';
+import { getVerifiedWorkspaceId } from '@/lib/workspaces/request-context';
 import { Candidate, PipelineStage } from '@/lib/types';
 import { projectCandidateIntelligence } from '@/lib/services/candidate-intelligence';
 import {
   CandidateRepository,
+  CandidateNotFoundError,
   CandidateFilters,
   CandidateSortField,
   PaginatedCandidates,
@@ -28,10 +30,12 @@ export class SupabaseCandidateRepository implements CandidateRepository {
       return result.candidates;
     }
 
+    const workspaceId = await getVerifiedWorkspaceId();
     let query = supabase
       .from('candidates')
       .select('*')
       .order('created_at', { ascending: false }).order('id', { ascending: true });
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
 
     if (filters?.status) {
       query = query.eq('status', filters.status);
@@ -63,9 +67,11 @@ export class SupabaseCandidateRepository implements CandidateRepository {
     const limit = filters?.limit && filters.limit > 0 ? Math.min(filters.limit, 100) : 20;
     const offset = filters?.offset !== undefined ? filters.offset : (page - 1) * limit;
 
+    const workspaceId = await getVerifiedWorkspaceId();
     let query = supabase
       .from('candidates')
       .select(CANDIDATE_DIRECTORY_COLUMNS, { count: 'exact' });
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
 
     if (filters?.status && filters.status !== 'all') {
       query = query.eq('status', filters.status);
@@ -143,11 +149,13 @@ export class SupabaseCandidateRepository implements CandidateRepository {
   }
 
   async findById(id: number): Promise<Candidate | null> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidates')
       .select('*')
-      .eq('id', id)
-      .maybeSingle();
+      .eq('id', id);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query.maybeSingle();
 
     if (error) {
       throw new Error(`Database error fetching candidate ${id}: ${error.message}`);
@@ -157,11 +165,13 @@ export class SupabaseCandidateRepository implements CandidateRepository {
 
   async findByIds(ids: number[]): Promise<Candidate[]> {
     if (ids.length === 0) return [];
-
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidates')
       .select('*')
       .in('id', ids);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Database error fetching candidates: ${error.message}`);
@@ -170,9 +180,11 @@ export class SupabaseCandidateRepository implements CandidateRepository {
   }
 
   async create(candidate: CreateCandidateData): Promise<Candidate> {
+    const workspaceId = await getVerifiedWorkspaceId();
+    const payload = workspaceId ? { ...candidate, workspace_id: workspaceId } : candidate;
     const { data, error } = await supabase
       .from('candidates')
-      .insert(candidate)
+      .insert(payload)
       .select()
       .single();
 
@@ -184,10 +196,11 @@ export class SupabaseCandidateRepository implements CandidateRepository {
 
   async createMany(candidates: CreateCandidateData[]): Promise<Candidate[]> {
     if (candidates.length === 0) return [];
-
+    const workspaceId = await getVerifiedWorkspaceId();
+    const payload = workspaceId ? candidates.map((c) => ({ ...c, workspace_id: workspaceId })) : candidates;
     const { data, error } = await supabase
       .from('candidates')
-      .insert(candidates)
+      .insert(payload)
       .select();
 
     if (error) {
@@ -197,27 +210,32 @@ export class SupabaseCandidateRepository implements CandidateRepository {
   }
 
   async updateStatus(id: number, status: PipelineStage | string): Promise<Candidate> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidates')
       .update({ status })
-      .eq('id', id)
+      .eq('id', id);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query
       .select()
-      .single();
+      .maybeSingle();
 
     if (error) {
       throw new Error(`Database error updating candidate ${id} status: ${error.message}`);
     }
+    if (!data) throw new CandidateNotFoundError();
     return projectCandidateIntelligence(data);
   }
 
   async updateStatusMany(ids: number[], status: PipelineStage | string): Promise<Candidate[]> {
     if (ids.length === 0) return [];
-
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidates')
       .update({ status })
-      .in('id', ids)
-      .select();
+      .in('id', ids);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query.select();
 
     if (error) {
       throw new Error(`Database error bulk-updating candidate statuses: ${error.message}`);
@@ -226,10 +244,13 @@ export class SupabaseCandidateRepository implements CandidateRepository {
   }
 
   async update(id: number, patch: UpdateCandidateData): Promise<Candidate> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidates')
       .update(patch)
-      .eq('id', id)
+      .eq('id', id);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query
       .select()
       .single();
 
@@ -240,11 +261,13 @@ export class SupabaseCandidateRepository implements CandidateRepository {
   }
 
   async updateByEmail(email: string, patch: UpdateCandidateData): Promise<number[]> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidates')
       .update(patch)
-      .ilike('email', email)
-      .select('id');
+      .ilike('email', email);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query.select('id');
 
     if (error) {
       throw new Error(`Database error updating candidate by email: ${error.message}`);
@@ -253,21 +276,27 @@ export class SupabaseCandidateRepository implements CandidateRepository {
   }
 
   async delete(id: number): Promise<void> {
-    const { error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidates')
       .delete()
       .eq('id', id);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query.select('id').maybeSingle();
 
     if (error) {
       throw new Error(`Database error deleting candidate ${id}: ${error.message}`);
     }
+    if (!data) throw new CandidateNotFoundError();
   }
 
   async deleteAll(): Promise<void> {
-    const { error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidates')
-      .delete()
-      .not('id', 'is', null);
+      .delete();
+    query = workspaceId ? query.eq('workspace_id', workspaceId) : query.not('id', 'is', null);
+    const { error } = await query;
 
     if (error) {
       throw new Error(`Database error clearing candidate table: ${error.message}`);

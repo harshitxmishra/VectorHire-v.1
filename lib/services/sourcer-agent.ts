@@ -166,9 +166,11 @@ export async function runSourcerAgent(
       status: 'PENDING_HUMAN_APPROVAL', // Strict HITL gate
     };
 
+    const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+    const workspaceId = await getVerifiedWorkspaceId();
     const { data, error } = await supabase
       .from('sourced_prospects')
-      .insert(prospectData)
+      .insert((workspaceId ? { ...prospectData, workspace_id: workspaceId } : prospectData) as typeof prospectData)
       .select()
       .single();
     if (error || !data) throw new Error('Sourced prospect could not be saved.');
@@ -189,7 +191,9 @@ export async function handleProspectApprovalAction(params: {
     throw new Error('Outreach and importing are paused until duplicate-safe execution is available.');
   }
 
-  const { data, error } = await supabase
+  const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+  const workspaceId = await getVerifiedWorkspaceId();
+  let query = supabase
     .from('sourced_prospects')
     .update({
       status: 'REJECTED',
@@ -197,7 +201,9 @@ export async function handleProspectApprovalAction(params: {
       reviewed_by: params.reviewer ?? null,
     })
     .eq('id', params.prospectId)
-    .eq('status', 'PENDING_HUMAN_APPROVAL')
+    .eq('status', 'PENDING_HUMAN_APPROVAL');
+  if (workspaceId) query = query.eq('workspace_id', workspaceId);
+  const { data, error } = await query
     .select()
     .single();
 

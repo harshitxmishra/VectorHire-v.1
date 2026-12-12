@@ -3,6 +3,12 @@ import { Candidate, PipelineStage } from '@/lib/types';
 export type CandidateSortField = 'ai_score' | 'created_at' | 'full_name' | 'test_code' | 'id';
 export type CandidateSortOrder = 'asc' | 'desc';
 
+export class CandidateNotFoundError extends Error {
+  constructor() {
+    super('Candidate not found.');
+  }
+}
+
 export interface CandidateFilters {
   status?: string;
   college?: string;

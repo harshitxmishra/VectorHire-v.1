@@ -249,6 +249,13 @@ function CandidateDetailContent() {
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [assessmentModalOpen, setAssessmentModalOpen] = useState(false);
   const [offerModalOpen, setOfferModalOpen] = useState(false);
+  const [offerRole, setOfferRole] = useState('');
+  const [offerSalary, setOfferSalary] = useState('');
+  const [offerCurrency, setOfferCurrency] = useState('USD');
+  const [offerStart, setOfferStart] = useState('');
+  const [sendingOffer, setSendingOffer] = useState(false);
+  const [offerLink, setOfferLink] = useState('');
+  const [offerDelivery, setOfferDelivery] = useState('');
 
   // Scheduling Form state
   const [scheduleInterviewer, setScheduleInterviewer] = useState('Senior Interviewer');
@@ -518,7 +525,36 @@ function CandidateDetailContent() {
   };
 
   const handleSendAssessmentEmail = () => notify('Assessment email dispatch is paused.', 'info');
-  const handleSendOfferEmail = () => notify('Offer issuance and email dispatch are paused.', 'info');
+  const handleSendOfferEmail = async () => {
+    if (!candidate) return;
+    setSendingOffer(true);
+    setOfferLink('');
+    try {
+      const response = await fetchWithAuth('/api/offers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ candidateId: candidate.id, roleTitle: offerRole, annualSalary: Number(offerSalary),
+          currency: offerCurrency, startDate: offerStart, sendEmail: true }),
+      });
+      const result = await safeParseApiResponse<{ url?: string; delivery?: string; error?: string }>(response);
+      if (!response.ok || !result.url) throw new Error(result.error ?? 'Could not confirm the offer.');
+      const descriptions: Record<string, string> = {
+        accepted: 'The email provider accepted the offer email.',
+        unconfirmed: 'Email submission could not be confirmed. The private link is available to share.',
+        limited: 'The email limit was reached. Share the private link or submit again later.',
+        closed: 'An offer with these terms is already closed.',
+        share_only: 'The private link is ready to share.',
+      };
+      setOfferLink(result.delivery === 'closed' ? '' : result.url);
+      setOfferDelivery(descriptions[result.delivery ?? 'share_only']);
+      await loadTimeline();
+    } catch (err) {
+      setOfferDelivery('');
+      notify(err instanceof Error ? err.message : 'Could not confirm the offer.', 'error');
+    } finally {
+      setSendingOffer(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -1335,26 +1371,30 @@ function CandidateDetailContent() {
           </DrawerHeader>
           <DrawerBody className={styles.drawerBody}>
             <Body1>
-              Are you sure you want to send an Employment Offer email to <strong>{candidate.email}</strong>?
+              Issue an offer for <strong>{candidate.email}</strong>. The private offer link expires in 7 days.
             </Body1>
-            <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
-              Offer issuance and delivery are paused. Candidate stage stays as recorded.
-            </Caption1>
-
-            <Field label="Recruiter / Team Signature">
-              <Input
-                value={recruiterName}
-                onChange={(_, data) => setRecruiterName(data.value)}
-              />
+            <Field label="Role title" required>
+              <Input value={offerRole} onChange={(_, data) => setOfferRole(data.value)} maxLength={150} />
+            </Field>
+            <Field label="Annual salary" required>
+              <Input type="number" min="0.01" step="0.01" value={offerSalary} onChange={(_, data) => setOfferSalary(data.value)} />
+            </Field>
+            <Field label="Currency code" required>
+              <Input value={offerCurrency} onChange={(_, data) => setOfferCurrency(data.value)} maxLength={3} />
+            </Field>
+            <Field label="Start date" required>
+              <Input type="date" value={offerStart} onChange={(_, data) => setOfferStart(data.value)} />
             </Field>
 
             <Button
               appearance="primary"
-              disabled
+              disabled={sendingOffer || !offerRole.trim() || Number(offerSalary) <= 0 || !offerStart}
               onClick={handleSendOfferEmail}
             >
-              Offer issuance paused
+              {sendingOffer ? 'Issuing offer…' : 'Issue offer and email link'}
             </Button>
+            {offerDelivery && <Caption1 role="status">{offerDelivery}</Caption1>}
+            {offerLink && <Field label="Private offer link"><Input readOnly value={offerLink} /></Field>}
           </DrawerBody>
         </OverlayDrawer>
       </div>

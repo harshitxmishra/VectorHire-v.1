@@ -1,6 +1,7 @@
 import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
 import crypto from 'crypto';
 import { supabase } from '@/lib/supabase/client';
+import { getVerifiedWorkspaceId } from '@/lib/workspaces/request-context';
 import { AIEvaluationResult, GitHubIntelligence } from '@/lib/types';
 
 // Fast in-memory cache fallback
@@ -41,13 +42,13 @@ export async function getCachedAIEvaluation(
 
   // 2. Database cache check with bounded timeout
   try {
-    const { data, error } = await withTimeout(
-      supabase
-        .from('ai_evaluation_cache')
-        .select('scorecard, overall_score, expires_at')
-        .eq('content_hash', contentHash)
-        .single()
-    );
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
+      .from('ai_evaluation_cache')
+      .select('scorecard, overall_score, expires_at')
+      .eq('content_hash', contentHash);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await withTimeout(query.single());
 
     if (!error && data && new Date(data.expires_at).getTime() > now) {
       const evaluation = data.scorecard as AIEvaluationResult;
@@ -89,6 +90,7 @@ export async function setCachedAIEvaluation(
 
   // 2. Save in PostgreSQL with bounded timeout
   try {
+    const workspaceId = await getVerifiedWorkspaceId();
     await withTimeout(
       supabase.from('ai_evaluation_cache').upsert(
         {
@@ -98,8 +100,9 @@ export async function setCachedAIEvaluation(
           overall_score: overallScore,
           scorecard: evaluation,
           expires_at: expiresAt,
+          ...(workspaceId ? { workspace_id: workspaceId } : {}),
         },
-        { onConflict: 'content_hash' }
+        { onConflict: 'workspace_id,content_hash' }
       )
     );
   } catch (err) {
@@ -122,13 +125,13 @@ export async function getCachedGitHubIntelligence(profileHash: string): Promise<
 
   // 2. Database cache check with bounded timeout
   try {
-    const { data, error } = await withTimeout(
-      supabase
-        .from('github_intelligence_cache')
-        .select('intelligence, expires_at')
-        .eq('profile_hash', profileHash)
-        .single()
-    );
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
+      .from('github_intelligence_cache')
+      .select('intelligence, expires_at')
+      .eq('profile_hash', profileHash);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await withTimeout(query.single());
 
     if (!error && data && new Date(data.expires_at).getTime() > now) {
       const intel: unknown = data.intelligence;
@@ -166,6 +169,7 @@ export async function setCachedGitHubIntelligence(
 
   // 2. Save in PostgreSQL with bounded timeout
   try {
+    const workspaceId = await getVerifiedWorkspaceId();
     await withTimeout(
       supabase.from('github_intelligence_cache').upsert(
         {
@@ -175,8 +179,9 @@ export async function setCachedGitHubIntelligence(
           sub_scores: intelligence.subScores ?? {},
           intelligence,
           expires_at: expiresAt,
+          ...(workspaceId ? { workspace_id: workspaceId } : {}),
         },
-        { onConflict: 'profile_hash' }
+        { onConflict: 'workspace_id,profile_hash' }
       )
     );
   } catch (err) {

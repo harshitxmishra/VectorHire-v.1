@@ -1,3 +1,4 @@
+import { runWithWorkspace } from '@/lib/workspaces/request-context';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { QueueService } from '../src/queue/queue.service';
@@ -24,7 +25,7 @@ vi.mock('bullmq', () => {
         return Promise.resolve({
           id,
           name: JOB_NAMES.AI_EVALUATE,
-          data: { full_name: 'Jane Doe', correlationId: 'corr-1', candidate_id: 10 },
+          data: { workspaceId, full_name: 'Jane Doe', correlationId: 'corr-1', candidate_id: 10 },
           getState: vi.fn().mockResolvedValue('failed'),
           failedReason: 'Error: Connection timed out to external host at /internal/path/file.ts:25',
           timestamp: 1000,
@@ -34,7 +35,7 @@ vi.mock('bullmq', () => {
       return Promise.resolve({
         id,
         name: JOB_NAMES.AI_EVALUATE,
-        data: { full_name: 'Jane Doe', correlationId: 'corr-1', candidate_id: 10 },
+        data: { workspaceId, full_name: 'Jane Doe', correlationId: 'corr-1', candidate_id: 10 },
         getState: vi.fn().mockResolvedValue('completed'),
         returnvalue: { score: 90, summary: 'Great candidate' },
         timestamp: 1000,
@@ -64,6 +65,8 @@ vi.mock('../src/queue/redis.config', () => ({
     on: vi.fn(),
   }),
 }));
+
+const workspaceId = '22222222-2222-4222-8222-222222222222';
 
 describe('QueueService', () => {
   let service: QueueService;
@@ -146,22 +149,22 @@ describe('QueueService', () => {
       enqueuedAt: Date.now(),
     };
 
-    const job = await service.enqueueAiEvaluation(payload);
+    const job = await runWithWorkspace(workspaceId, () => service.enqueueAiEvaluation(payload));
 
     expect(job).toBeDefined();
     expect(job.id).toBe('job-123');
     expect(job.name).toBe(JOB_NAMES.AI_EVALUATE);
-    expect(job.data).toEqual(payload);
+    expect(job.data).toEqual({ ...payload, workspaceId });
   });
 
   it('should retrieve AI evaluation job by id', async () => {
-    const job = await service.getAiEvaluationJob('job-123');
+    const job = await runWithWorkspace(workspaceId, () => service.getAiEvaluationJob('job-123'));
     expect(job).toBeDefined();
     expect(job?.id).toBe('job-123');
   });
 
   it('rejects historical queued results without exposing their scores', async () => {
-    const status = await service.getAiEvaluationJobStatus('job-123');
+    const status = await runWithWorkspace(workspaceId, () => service.getAiEvaluationJobStatus('job-123'));
     expect(status).toEqual({
       jobId: 'job-123',
       state: 'failed',
@@ -174,7 +177,7 @@ describe('QueueService', () => {
   });
 
   it('should sanitize error message in job status response without exposing paths or stack traces', async () => {
-    const status = await service.getAiEvaluationJobStatus('job-failed-raw');
+    const status = await runWithWorkspace(workspaceId, () => service.getAiEvaluationJobStatus('job-failed-raw'));
     expect(status).toEqual({
       jobId: 'job-failed-raw',
       state: 'failed',
@@ -193,19 +196,19 @@ describe('QueueService', () => {
       enqueuedAt: Date.now(),
     };
 
-    const job = await service.enqueueResumeProcessing(payload);
+    const job = await runWithWorkspace(workspaceId, () => service.enqueueResumeProcessing(payload));
 
     expect(job).toBeDefined();
     expect(job.id).toBe('job-123');
     expect(job.name).toBe(JOB_NAMES.RESUME_PARSE);
-    expect(job.data).toEqual(payload);
+    expect(job.data).toEqual({ ...payload, workspaceId });
   });
 
   it('should retrieve Resume job by id and return status', async () => {
-    const job = await service.getResumeJob('job-123');
+    const job = await runWithWorkspace(workspaceId, () => service.getResumeJob('job-123'));
     expect(job).toBeDefined();
 
-    const status = await service.getResumeJobStatus('job-123');
+    const status = await runWithWorkspace(workspaceId, () => service.getResumeJobStatus('job-123'));
     expect(status).toMatchObject({
       jobId: 'job-123',
       state: 'completed',
@@ -220,19 +223,19 @@ describe('QueueService', () => {
       enqueuedAt: Date.now(),
     };
 
-    const job = await service.enqueueGithubProcessing(payload);
+    const job = await runWithWorkspace(workspaceId, () => service.enqueueGithubProcessing(payload));
 
     expect(job).toBeDefined();
     expect(job.id).toBe('job-123');
     expect(job.name).toBe(JOB_NAMES.GITHUB_ANALYZE);
-    expect(job.data).toEqual(payload);
+    expect(job.data).toEqual({ ...payload, workspaceId });
   });
 
   it('keeps legacy completed GitHub jobs unverified', async () => {
-    const job = await service.getGithubJob('job-123');
+    const job = await runWithWorkspace(workspaceId, () => service.getGithubJob('job-123'));
     expect(job).toBeDefined();
 
-    const status = await service.getGithubJobStatus('job-123');
+    const status = await runWithWorkspace(workspaceId, () => service.getGithubJobStatus('job-123'));
     expect(status).toMatchObject({
       jobId: 'job-123',
       state: 'unknown',
@@ -248,7 +251,7 @@ describe('QueueService', () => {
     vi.spyOn(service, 'getGithubJob').mockResolvedValueOnce({
       id: 'current-job', data: {}, getState: async () => 'completed', returnvalue: result,
     } as never);
-    expect(await service.getGithubJobStatus('current-job')).toMatchObject({ state: 'completed', result });
+    expect(await runWithWorkspace(workspaceId, () => service.getGithubJobStatus('current-job'))).toMatchObject({ state: 'completed', result });
   });
 
   it('should enqueue dataset import job with default options', async () => {
@@ -261,19 +264,19 @@ describe('QueueService', () => {
       enqueuedAt: Date.now(),
     };
 
-    const job = await service.enqueueDatasetImport(payload);
+    const job = await runWithWorkspace(workspaceId, () => service.enqueueDatasetImport(payload));
 
     expect(job).toBeDefined();
     expect(job.id).toBe('job-123');
     expect(job.name).toBe(JOB_NAMES.DATASET_IMPORT);
-    expect(job.data).toEqual(payload);
+    expect(job.data).toEqual({ ...payload, workspaceId });
   });
 
   it('should retrieve dataset job by id and return status', async () => {
-    const job = await service.getDatasetJob('job-123');
+    const job = await runWithWorkspace(workspaceId, () => service.getDatasetJob('job-123'));
     expect(job).toBeDefined();
 
-    const status = await service.getDatasetJobStatus('job-123');
+    const status = await runWithWorkspace(workspaceId, () => service.getDatasetJobStatus('job-123'));
     expect(status).toMatchObject({
       jobId: 'job-123',
       state: 'completed',
@@ -289,19 +292,19 @@ describe('QueueService', () => {
       enqueuedAt: '2026-09-12T10:00:00.000Z',
     };
 
-    const job = await service.enqueueEmailSend(payload);
+    const job = await runWithWorkspace(workspaceId, () => service.enqueueEmailSend(payload));
 
     expect(job).toBeDefined();
     expect(job.id).toBe('job-123');
     expect(job.name).toBe(JOB_NAMES.EMAIL_SEND);
-    expect(job.data).toEqual(payload);
+    expect(job.data).toEqual({ ...payload, workspaceId });
   });
 
   it('should retrieve email job by id and return status', async () => {
-    const job = await service.getEmailJob('job-123');
+    const job = await runWithWorkspace(workspaceId, () => service.getEmailJob('job-123'));
     expect(job).toBeDefined();
 
-    const status = await service.getEmailJobStatus('job-123');
+    const status = await runWithWorkspace(workspaceId, () => service.getEmailJobStatus('job-123'));
     expect(status).toMatchObject({
       jobId: 'job-123',
       state: 'unknown',
@@ -309,15 +312,15 @@ describe('QueueService', () => {
   });
 
   it('should return null when job is not found', async () => {
-    const status = await service.getAiEvaluationJobStatus('not-found');
+    const status = await runWithWorkspace(workspaceId, () => service.getAiEvaluationJobStatus('not-found'));
     expect(status).toBeNull();
-    const resStatus = await service.getResumeJobStatus('not-found');
+    const resStatus = await runWithWorkspace(workspaceId, () => service.getResumeJobStatus('not-found'));
     expect(resStatus).toBeNull();
-    const ghStatus = await service.getGithubJobStatus('not-found');
+    const ghStatus = await runWithWorkspace(workspaceId, () => service.getGithubJobStatus('not-found'));
     expect(ghStatus).toBeNull();
-    const dataStatus = await service.getDatasetJobStatus('not-found');
+    const dataStatus = await runWithWorkspace(workspaceId, () => service.getDatasetJobStatus('not-found'));
     expect(dataStatus).toBeNull();
-    const emailStatus = await service.getEmailJobStatus('not-found');
+    const emailStatus = await runWithWorkspace(workspaceId, () => service.getEmailJobStatus('not-found'));
     expect(emailStatus).toBeNull();
   });
 

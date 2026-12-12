@@ -1,6 +1,7 @@
 import { AIGenerateJSONInput, AIGenerateTextInput, AIProviderError } from '@/lib/ai/types';
 import { getProviderChain } from '@/lib/ai/providers';
 import { matchesAISchema } from '@/lib/ai/validation';
+import { consumeWorkspaceQuota } from '@/lib/workspaces/quota';
 
 const MAX_RETRIES_PER_PROVIDER = 2;
 const BASE_BACKOFF_MS = 500;
@@ -40,6 +41,7 @@ async function withFallback<T>(run: (provider: ReturnType<typeof getProviderChai
 
   for (const provider of chain) {
     for (let attempt = 0; attempt <= MAX_RETRIES_PER_PROVIDER; attempt++) {
+      await consumeWorkspaceQuota('ai');
       try {
         return await withTimeout(run(provider), REQUEST_TIMEOUT_MS, provider.name);
       } catch (err) {

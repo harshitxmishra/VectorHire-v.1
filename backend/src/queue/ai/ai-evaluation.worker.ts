@@ -1,3 +1,6 @@
+import { isWorkspaceId } from '@/lib/workspaces/access';
+import { runWithWorkspace } from '@/lib/workspaces/request-context';
+import { UnrecoverableError } from 'bullmq';
 import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import {
   Injectable,
@@ -36,7 +39,9 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
     this.worker = new Worker<AiEvaluationJobData, AiEvaluationJobResult>(
       QUEUE_NAMES.AI_EVALUATION,
       async (job: Job<AiEvaluationJobData, AiEvaluationJobResult>) => {
-        return this.processJob(job);
+        const workspaceId = job.data.workspaceId;
+        if (!workspaceId || !isWorkspaceId(workspaceId)) throw new UnrecoverableError('Job has no verified workspace.');
+        return runWithWorkspace(workspaceId, () => this.processJob(job));
       },
       {
         connection: this.redisClient,

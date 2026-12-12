@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase/client';
+import { getVerifiedWorkspaceId } from '@/lib/workspaces/request-context';
 import { EmailLog } from '@/lib/types';
 import {
   EmailLogRepository,
@@ -8,6 +9,7 @@ import {
 
 export class SupabaseEmailLogRepository implements EmailLogRepository {
   async create(input: CreateEmailLogData): Promise<EmailLog> {
+    const workspaceId = await getVerifiedWorkspaceId();
     const { data, error } = await supabase
       .from('email_logs')
       .insert({
@@ -15,6 +17,7 @@ export class SupabaseEmailLogRepository implements EmailLogRepository {
         email_type: input.email_type,
         recipient: input.recipient,
         status: input.status ?? 'pending',
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
       })
       .select()
       .single();
@@ -27,14 +30,17 @@ export class SupabaseEmailLogRepository implements EmailLogRepository {
   }
 
   async markAsSent(id: number, sentAt?: string): Promise<void> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('email_logs')
       .update({
         status: 'sent',
         sent_at: sentAt ?? new Date().toISOString(),
       })
       .eq('id', id)
-      .eq('status', 'pending')
+      .eq('status', 'pending');
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query
       .select('id')
       .single();
 
@@ -44,14 +50,17 @@ export class SupabaseEmailLogRepository implements EmailLogRepository {
   }
 
   async markAsFailed(id: number, errorMessage: string): Promise<void> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('email_logs')
       .update({
         status: 'failed',
         error_message: errorMessage,
       })
       .eq('id', id)
-      .eq('status', 'pending')
+      .eq('status', 'pending');
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query
       .select('id')
       .single();
 
@@ -62,13 +71,15 @@ export class SupabaseEmailLogRepository implements EmailLogRepository {
 
   async findSentCandidateIds(candidateIds: number[], emailType: EmailLogType): Promise<number[]> {
     if (candidateIds.length === 0) return [];
-
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('email_logs')
       .select('candidate_id')
       .eq('email_type', emailType)
       .eq('status', 'sent')
       .in('candidate_id', candidateIds);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Database error fetching sent email logs: ${error.message}`);
@@ -78,11 +89,14 @@ export class SupabaseEmailLogRepository implements EmailLogRepository {
   }
 
   async findByCandidateId(candidateId: number): Promise<EmailLog[]> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('email_logs')
       .select('*')
       .eq('candidate_id', candidateId)
       .order('created_at', { ascending: false });
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Database error fetching email logs for candidate ${candidateId}: ${error.message}`);
@@ -92,11 +106,14 @@ export class SupabaseEmailLogRepository implements EmailLogRepository {
   }
 
   async findByType(emailType: EmailLogType): Promise<EmailLog[]> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('email_logs')
       .select('*')
       .eq('email_type', emailType)
       .order('created_at', { ascending: false });
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Database error fetching email logs by type ${emailType}: ${error.message}`);

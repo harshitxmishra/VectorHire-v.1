@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase/client';
+import { getVerifiedWorkspaceId } from '@/lib/workspaces/request-context';
 import { TimelineEvent } from '@/lib/types';
 import {
   TimelineRepository,
@@ -32,11 +33,14 @@ function projectTimelineEvent(event: TimelineEvent): TimelineEvent {
 
 export class SupabaseTimelineRepository implements TimelineRepository {
   async findByCandidateId(candidateId: number): Promise<TimelineEvent[]> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidate_timeline')
       .select('*')
       .eq('candidate_id', candidateId)
       .order('created_at', { ascending: true });
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Database error fetching timeline for candidate ${candidateId}: ${error.message}`);
@@ -45,12 +49,14 @@ export class SupabaseTimelineRepository implements TimelineRepository {
   }
 
   async create(input: CreateTimelineEventData): Promise<TimelineEvent> {
+    const workspaceId = await getVerifiedWorkspaceId();
     const { data, error } = await supabase
       .from('candidate_timeline')
       .insert({
         candidate_id: input.candidate_id,
         event_type: input.event_type,
         details: input.details ?? null,
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
       })
       .select()
       .single();
@@ -62,10 +68,13 @@ export class SupabaseTimelineRepository implements TimelineRepository {
   }
 
   async findDistinctCandidateIdsByEventType(eventType: string): Promise<number[]> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidate_timeline')
       .select('candidate_id')
       .eq('event_type', eventType);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Database error fetching candidates for event type ${eventType}: ${error.message}`);
@@ -74,11 +83,14 @@ export class SupabaseTimelineRepository implements TimelineRepository {
   }
 
   async findRecent(limit: number = 20): Promise<TimelineEvent[]> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidate_timeline')
       .select('*, candidates:candidate_id(full_name, email)')
       .order('created_at', { ascending: false })
       .limit(limit);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Database error fetching recent timeline events: ${error.message}`);

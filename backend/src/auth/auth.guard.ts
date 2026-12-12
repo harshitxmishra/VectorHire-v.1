@@ -1,10 +1,9 @@
 import {
-  CanActivate, ConflictException, ExecutionContext, HttpException, Inject, Injectable, ServiceUnavailableException,
+  CanActivate, ConflictException, ExecutionContext, HttpException, Inject, Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { WORKSPACE_HEADER, type WorkspaceAccess, workspacePermissionForRequest, type WorkspaceMembership } from '@/lib/workspaces/access';
-import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 import { authorizeWorkspace, readSessionToken, readWorkspaceSelection } from '@/lib/workspaces/server-access';
 import { IS_PUBLIC_KEY } from '../common/decorators/public.decorator';
 
@@ -37,10 +36,6 @@ export class SupabaseAuthGuard implements CanActivate {
       if (result.status === 409 && result.workspaces) throw new WorkspaceSelectionRequired(result.workspaces);
       throw new HttpException(result.message, result.status);
     }
-    if (!this.reflector.getAllAndOverride<boolean>(WORKSPACE_CONTEXT_ROUTE, targets) && !legacyOperationsAvailable()) {
-      throw new ServiceUnavailableException('Recruiting operations are restricted pending workspace data scoping.');
-    }
-
     request.user = result.access;
     verifiedRequests.add(request);
     return true;

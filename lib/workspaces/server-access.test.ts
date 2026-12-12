@@ -53,6 +53,16 @@ describe('server-owned workspace access', () => {
     expect(await authorizeWorkspace(privileged, deps)).toMatchObject({ status: 503 });
   });
 
+  it('auto-provisions a personal workspace on first login when no workspaceId is requested', async () => {
+    const deps = {
+      ...dependencies([]),
+      provisionWorkspace: vi.fn().mockResolvedValue([{ id: requestedWorkspace, name: "fixture's Workspace", role: 'owner' as const }]),
+    };
+    const decision = await authorizeWorkspace(request, deps);
+    expect(deps.provisionWorkspace).toHaveBeenCalledTimes(1);
+    expect(decision).toMatchObject({ access: { workspaceId: requestedWorkspace, role: 'owner' } });
+  });
+
   it('treats transport headers and workspace cookies as inputs and ranks destructive permissions consistently', () => {
     expect(readSessionToken('Basic nope', 'sb-access-token=fixture')).toBeNull();
     expect(readSessionToken(null, 'sb-access-token=%XX')).toBeNull();

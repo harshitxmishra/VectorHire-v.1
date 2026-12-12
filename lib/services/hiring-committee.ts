@@ -426,7 +426,9 @@ Your Mandate:
   if (!isCurrentEvaluation(finalResult)) throw new Error('Evaluation incomplete.');
 
   if (candidate_id) {
-    const { error } = await supabase
+    const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+    const workspaceId = await getVerifiedWorkspaceId();
+    let updateQuery = supabase
       .from('candidates')
       .update({
         ai_score: calibratedScore,
@@ -434,6 +436,8 @@ Your Mandate:
         ai_evaluated_at: new Date().toISOString(),
       })
       .eq('id', candidate_id);
+    if (workspaceId) updateQuery = updateQuery.eq('workspace_id', workspaceId);
+    const { error } = await updateQuery;
     if (error) throw new Error('The completed evaluation could not be saved.');
 
     try {
@@ -450,6 +454,7 @@ Your Mandate:
           line_specific_interview_questions: interrogation.line_specific_interview_questions,
           tool_traces: interrogation.tool_traces,
           content_hash: contentHash,
+          ...(workspaceId ? { workspace_id: workspaceId } : {}),
         });
     } catch {
       // Optional timeline and trace writes do not invalidate the saved evaluation.

@@ -402,11 +402,14 @@ export async function fetchGitHubAnalysis(githubUrl: string, force = false): Pro
 }
 
 export async function getOrAnalyzeGitHub(candidateId: number, force = false): Promise<GitHubIntelligence> {
-  const { data: candidate, error } = await supabase
+  const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+  const workspaceId = await getVerifiedWorkspaceId();
+  let query = supabase
     .from('candidates')
     .select('github')
-    .eq('id', candidateId)
-    .single();
+    .eq('id', candidateId);
+  if (workspaceId) query = query.eq('workspace_id', workspaceId);
+  const { data: candidate, error } = await query.single();
 
   if (error) {
     throw new Error(`Failed to load candidate: ${error.message}`);

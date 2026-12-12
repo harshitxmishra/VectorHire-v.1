@@ -1,3 +1,4 @@
+import { requireVerifiedWorkspaceId } from '@/lib/workspaces/request-context';
 import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
 import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import { Injectable, Logger, OnModuleInit, OnApplicationShutdown } from '@nestjs/common';
@@ -166,7 +167,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.aiEvaluationQueue.add(
       JOB_NAMES.AI_EVALUATE,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -195,7 +196,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.resumeQueue.add(
       JOB_NAMES.RESUME_PARSE,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -224,7 +225,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.githubQueue.add(
       JOB_NAMES.GITHUB_ANALYZE,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -253,7 +254,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.datasetQueue.add(
       JOB_NAMES.DATASET_IMPORT,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -282,7 +283,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.emailQueue.add(
       JOB_NAMES.EMAIL_SEND,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -314,7 +315,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.aiEvaluationQueue) {
       return undefined;
     }
-    return this.aiEvaluationQueue.getJob(jobId);
+    const job = await this.aiEvaluationQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**
@@ -350,7 +353,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.resumeQueue) {
       return undefined;
     }
-    return this.resumeQueue.getJob(jobId);
+    const job = await this.resumeQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**
@@ -385,7 +390,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.githubQueue) {
       return undefined;
     }
-    return this.githubQueue.getJob(jobId);
+    const job = await this.githubQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**
@@ -421,7 +428,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.datasetQueue) {
       return undefined;
     }
-    return this.datasetQueue.getJob(jobId);
+    const job = await this.datasetQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**
@@ -456,7 +465,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.emailQueue) {
       return undefined;
     }
-    return this.emailQueue.getJob(jobId);
+    const job = await this.emailQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**

@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase/client';
+import { getVerifiedWorkspaceId } from '@/lib/workspaces/request-context';
 import type { JobMatchResult } from '@/lib/types';
 import type {
   JobMatchRepository,
@@ -20,9 +21,12 @@ export class SupabaseJobMatchRepository implements JobMatchRepository {
     _jobDescriptionId: number,
     filters?: JobMatchFilters
   ): Promise<PaginatedJobMatches> {
-    const { count, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('candidates')
       .select('id', { count: 'exact', head: true });
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { count, error } = await query;
 
     if (error) throw new Error('Candidate count unavailable.');
 

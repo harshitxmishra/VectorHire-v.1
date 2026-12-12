@@ -7,7 +7,7 @@ export async function GET(
 ) {
   try {
     const { token } = await params;
-    const { offer, isExpired } = await getOfferByToken(token);
+    const { offer, isExpired, workspaceName } = await getOfferByToken(token);
     if (isExpired) return NextResponse.json({ error: 'Offer has expired.' }, { status: 410 });
 
     const candidateName =
@@ -21,6 +21,7 @@ export async function GET(
       currency: offer.currency,
       startDate: offer.start_date,
       expirationDate: offer.expiration_date,
+      workspaceName,
     });
 
     return new Response(html, {

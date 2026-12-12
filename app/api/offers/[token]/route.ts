@@ -32,9 +32,12 @@ export async function POST(
     if (action !== 'accept' && action !== 'decline') {
       return NextResponse.json({ error: "Action must be 'accept' or 'decline'" }, { status: 400 });
     }
+    if (reason !== undefined && (typeof reason !== 'string' || reason.length > 2000)) {
+      return NextResponse.json({ error: 'Decline reason must be at most 2,000 characters.' }, { status: 400 });
+    }
 
     const result = await respondToOffer(token, action, reason);
-    return NextResponse.json(result);
+    return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to process offer response';
     return NextResponse.json({ error: message }, { status: 400 });

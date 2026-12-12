@@ -1,3 +1,4 @@
+vi.mock('@/lib/workspaces/quota', () => ({ consumeWorkspaceQuota: vi.fn().mockResolvedValue(undefined) }));
 import { expect, it, vi } from 'vitest';
 import { aiGenerateJSON } from '@/lib/ai/client';
 import { getProviderChain } from '@/lib/ai/providers';

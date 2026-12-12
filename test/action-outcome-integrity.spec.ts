@@ -8,8 +8,8 @@ import type { InterviewRepository } from '@/lib/repositories/interview-repositor
 import type { CandidateRepository } from '@/lib/repositories/candidate-repository';
 import { createCalendarEvent } from '@/lib/services/calendar-service';
 
-const fixtures = vi.hoisted(() => ({ from: vi.fn(), timeline: vi.fn() }));
-vi.mock('@/lib/supabase/client', () => ({ supabase: { from: fixtures.from } }));
+const fixtures = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), timeline: vi.fn() }));
+vi.mock('@/lib/supabase/client', () => ({ supabase: { from: fixtures.from, rpc: fixtures.rpc } }));
 vi.mock('@/lib/services/timeline-service', () => ({ logTimelineEvent: fixtures.timeline }));
 beforeEach(() => {
   vi.resetAllMocks();
@@ -23,15 +23,16 @@ function offerQuery(result: unknown, writeResult = result) {
     eq: vi.fn().mockReturnThis(),
     gt: vi.fn().mockReturnThis(),
     update: vi.fn().mockReturnThis(),
-    single: vi.fn().mockResolvedValueOnce(result).mockResolvedValueOnce(writeResult),
+    single: vi.fn().mockResolvedValueOnce(writeResult),
   };
+  fixtures.rpc.mockResolvedValueOnce(result);
   fixtures.from.mockReturnValue(query);
   return query;
 }
 
 it('rejects invalid tokens without accessing the database and hides missing offer documents', async () => {
   await expect(getOfferByToken('not-a-token')).rejects.toThrow();
-  expect(fixtures.from).not.toHaveBeenCalled();
+  expect(fixtures.rpc).not.toHaveBeenCalled();
   const token = generateOfferToken(7, 12);
   const query = offerQuery({ data: null, error: { message: 'missing' } });
   const res = await offerDocument(new Request('http://localhost'), { params: Promise.resolve({ token }) });
@@ -40,15 +41,15 @@ it('rejects invalid tokens without accessing the database and hides missing offe
   expect(query.update).not.toHaveBeenCalled();
 });
 
-it('blocks issuance and dispatch without persisting or contacting external systems', async () => {
-  expect((await issueOffer()).status).toBe(503);
+it('requires an authenticated recruiter before issuing offers and keeps generic dispatch paused', async () => {
+  expect((await issueOffer(new Request('http://localhost/api/offers', { method: 'POST' }))).status).toBe(401);
   expect((await dispatchEmail()).status).toBe(503);
   expect(fixtures.from).not.toHaveBeenCalled();
 });
 
 it('claims an existing offer response conditionally and does not advance the candidate', async () => {
   const token = generateOfferToken(7, 12);
-  const offer = { id: 12, candidate_id: 7, status: 'sent', expiration_date: new Date(Date.now() + 60_000).toISOString() };
+  const offer = { id: 12, candidate_id: 7, workspace_id: '22222222-2222-4222-8222-222222222222', status: 'sent', expiration_date: new Date(Date.now() + 60_000).toISOString() };
   const query = offerQuery({ data: offer }, { data: { id: 12, status: 'accepted' } });
   await expect(respondToOffer(token, 'accept')).resolves.toEqual({ status: 'accepted' });
   expect(query.eq).toHaveBeenCalledWith('status', 'sent');
@@ -58,10 +59,10 @@ it('claims an existing offer response conditionally and does not advance the can
 
 it('does not claim or audit a repeated response or an unconfirmed offer write', async () => {
   const token = generateOfferToken(7, 12);
-  const offer = { id: 12, candidate_id: 7, status: 'sent', expiration_date: new Date(Date.now() + 60_000).toISOString() };
+  const offer = { id: 12, candidate_id: 7, workspace_id: '22222222-2222-4222-8222-222222222222', status: 'sent', expiration_date: new Date(Date.now() + 60_000).toISOString() };
   const query = offerQuery({ data: offer }, { data: null, error: { message: 'write failed' } });
   await expect(respondToOffer(token, 'accept')).rejects.toThrow('could not be confirmed');
-  query.single.mockResolvedValueOnce({ data: { ...offer, status: 'accepted' } });
+  fixtures.rpc.mockResolvedValueOnce({ data: { ...offer, status: 'accepted' } });
   await expect(respondToOffer(token, 'accept')).rejects.toThrow('no longer open');
   expect(query.update).toHaveBeenCalledTimes(1);
   expect(fixtures.timeline).not.toHaveBeenCalled();

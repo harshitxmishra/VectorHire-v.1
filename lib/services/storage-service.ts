@@ -5,7 +5,8 @@ import {
   DeleteObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { supabase } from '@/lib/supabase/client';
+import { documentStorage } from '@/lib/supabase/client';
+import { workspaceDocumentPath } from '@/lib/workspaces/request-context';
 
 export interface StorageUploadResult {
   key: string;
@@ -44,6 +45,7 @@ export async function uploadDocument(
   body: Buffer | Uint8Array | string,
   contentType = 'application/pdf'
 ): Promise<StorageUploadResult> {
+  const objectPath = await workspaceDocumentPath(key);
   const s3 = getS3Client();
   const bucket = process.env.AWS_S3_BUCKET_NAME;
 
@@ -53,7 +55,7 @@ export async function uploadDocument(
       await s3.send(
         new PutObjectCommand({
           Bucket: bucket,
-          Key: key,
+          Key: objectPath,
           Body: Buffer.isBuffer(body) ? body : Buffer.from(body),
           ContentType: contentType,
         })
@@ -61,7 +63,7 @@ export async function uploadDocument(
 
       const downloadUrl = await getSignedUrl(
         s3,
-        new GetObjectCommand({ Bucket: bucket, Key: key }),
+        new GetObjectCommand({ Bucket: bucket, Key: objectPath }),
         { expiresIn: 3600 }
       );
 
@@ -74,13 +76,13 @@ export async function uploadDocument(
   // 2. Fallback: Supabase Storage
   try {
     const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
-    const { data, error } = await supabase.storage
+    const { data, error } = await documentStorage
       .from('documents')
-      .upload(key, buffer, { contentType, upsert: true });
+      .upload(objectPath, buffer, { contentType, upsert: true });
 
     if (!error && data) {
-      const { data: publicUrlData } = supabase.storage.from('documents').getPublicUrl(key);
-      return { key, url: publicUrlData.publicUrl, provider: 'supabase' };
+      const { data: download } = await documentStorage.from('documents').createSignedUrl(objectPath, 3600);
+      if (download?.signedUrl) return { key, url: download.signedUrl, provider: 'supabase' };
     }
   } catch (err) {
     console.warn('Supabase storage upload failed:', err);
@@ -98,6 +100,7 @@ export async function uploadDocument(
 }
 
 export async function getPresignedDownloadUrl(key: string, expiresIn = 3600): Promise<string> {
+  const objectPath = await workspaceDocumentPath(key);
   const s3 = getS3Client();
   const bucket = process.env.AWS_S3_BUCKET_NAME;
 
@@ -105,7 +108,7 @@ export async function getPresignedDownloadUrl(key: string, expiresIn = 3600): Pr
     try {
       return await getSignedUrl(
         s3,
-        new GetObjectCommand({ Bucket: bucket, Key: key }),
+        new GetObjectCommand({ Bucket: bucket, Key: objectPath }),
         { expiresIn }
       );
     } catch (err) {
@@ -115,7 +118,7 @@ export async function getPresignedDownloadUrl(key: string, expiresIn = 3600): Pr
 
   // Fallback to Supabase signed URL or public URL
   try {
-    const { data } = await supabase.storage.from('documents').createSignedUrl(key, expiresIn);
+    const { data } = await documentStorage.from('documents').createSignedUrl(objectPath, expiresIn);
     if (data?.signedUrl) return data.signedUrl;
   } catch {
     // fallback
@@ -125,12 +128,13 @@ export async function getPresignedDownloadUrl(key: string, expiresIn = 3600): Pr
 }
 
 export async function deleteDocument(key: string): Promise<void> {
+  const objectPath = await workspaceDocumentPath(key);
   const s3 = getS3Client();
   const bucket = process.env.AWS_S3_BUCKET_NAME;
 
   if (s3 && bucket) {
     try {
-      await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+      await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: objectPath }));
       return;
     } catch (err) {
       console.warn('Failed to delete S3 object:', err);
@@ -138,7 +142,7 @@ export async function deleteDocument(key: string): Promise<void> {
   }
 
   try {
-    await supabase.storage.from('documents').remove([key]);
+    await documentStorage.from('documents').remove([objectPath]);
   } catch {
     // Ignore
   }

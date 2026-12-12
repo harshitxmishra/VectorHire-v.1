@@ -14,14 +14,15 @@ afterEach(() => {
 });
 
 describe('workspace transport boundary', () => {
-  it('keeps every hosted legacy recruiting path behind the restriction', async () => {
+  it('denies signed-out recruiting requests and disables the Google setup helper in production', async () => {
     vi.stubEnv('NODE_ENV', 'production');
-    vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
-    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
-    for (const path of ['/api/candidates', '/api/candidates/1/parse-resume', '/api/v1/ai/evaluate', '/api/auth/google/callback']) {
-      const response = await proxy(new NextRequest('http://localhost' + path, { headers: auth }));
-      expect(response.status).toBe(503);
+    for (const path of ['/api/candidates', '/api/candidates/1/parse-resume', '/api/v1/ai/evaluate']) {
+      const response = await proxy(new NextRequest('http://localhost' + path, {
+        headers: { 'x-vh-verified-workspace': first },
+      }));
+      expect(response.status).toBe(401);
     }
+    expect((await proxy(new NextRequest('http://localhost/api/auth/google/callback'))).status).toBe(404);
     expect((await proxy(new NextRequest('http://localhost/api/workspace'))).headers.get('x-middleware-next')).toBe('1');
   });
 
@@ -63,6 +64,12 @@ describe('workspace transport boundary', () => {
     expect(await selected.json()).toEqual({
       id: user, email: 'synthetic@example.test', workspaceId: second, workspaceName: 'Fixture Two', role: 'recruiter',
     });
-    expect(io).toHaveBeenCalledTimes(4);
+    const recruiting = await proxy(new NextRequest('http://localhost/api/candidates', {
+      headers: { ...auth, 'x-workspace-id': second, 'x-vh-verified-workspace': first },
+    }));
+    expect(recruiting.headers.get('x-middleware-request-x-vh-verified-workspace')).toMatch(
+      new RegExp('^' + second + '\\.[a-f0-9]{64}$')
+    );
+    expect(io).toHaveBeenCalledTimes(6);
   });
 });

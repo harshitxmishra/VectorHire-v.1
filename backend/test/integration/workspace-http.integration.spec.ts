@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Controller, Get } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { getVerifiedWorkspaceId } from '@/lib/workspaces/request-context';
+import { WorkspaceInterceptor } from '../../src/auth/workspace.interceptor';
 import { AuthModule } from '../../src/auth/auth.module';
 import { SupabaseAuthGuard } from '../../src/auth/auth.guard';
 import { GlobalExceptionFilter } from '../../src/common/filters/http-exception.filter';
@@ -10,8 +12,8 @@ import { GlobalExceptionFilter } from '../../src/common/filters/http-exception.f
 @Controller('candidates')
 class SyntheticLegacyController {
   @Get()
-  list() {
-    throw new Error('The unscoped route must never execute.');
+  async list() {
+    return { scope: await getVerifiedWorkspaceId() };
   }
 }
 
@@ -21,7 +23,7 @@ afterEach(() => {
 });
 
 describe('Nest workspace HTTP contract', () => {
-  it('returns verified choices and role, then denies an authenticated caller on an unscoped route', async () => {
+  it('returns verified choices and applies the selected workspace to the request', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'fixture-client');
@@ -51,6 +53,7 @@ describe('Nest workspace HTTP contract', () => {
       providers: [
         { provide: APP_GUARD, useClass: SupabaseAuthGuard },
         { provide: APP_FILTER, useClass: GlobalExceptionFilter },
+        { provide: APP_INTERCEPTOR, useClass: WorkspaceInterceptor },
       ],
     }).compile();
     const app = module.createNestApplication();
@@ -70,9 +73,9 @@ describe('Nest workspace HTTP contract', () => {
       expect(selected.headers['cache-control']).toBe('no-store');
 
       await api.get(path).set('Authorization', token).set('x-workspace-id', userId).expect(403);
-      await api.get('/api/v1/candidates').set('Authorization', token).set('x-workspace-id', first).expect(503);
+      await api.get('/api/v1/candidates').set('Authorization', token).set('x-workspace-id', first).expect(200, { scope: first });
     } finally {
       await app.close();
     }
-  });
+  }, 15000);
 });

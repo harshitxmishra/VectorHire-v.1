@@ -19,10 +19,7 @@ export class HealthService {
   async isDatabaseHealthy(): Promise<DatabaseHealthResult> {
     const start = Date.now();
     try {
-      const queryPromise = supabase
-        .from('candidates')
-        .select('id')
-        .limit(1);
+      const queryPromise = supabase.rpc('vectorhire_database_health', {});
 
       const timeoutPromise = new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('Database probe timeout (2000ms)')), 2000)
