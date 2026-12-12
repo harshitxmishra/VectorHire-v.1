@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { z } from 'zod';
 import { workspaceReadClient, type WorkspaceReadContext } from '../common/workspace-read-client';
 import { storageVector, storedEvidenceHit, type EvidenceSearch } from './evidence-intelligence.contract';
+import { asyncJobStatus } from '../async-jobs/async-jobs.contract';
 
 const hits = z.array(storedEvidenceHit).max(50);
 const ingestConfirmation = z.object({
@@ -72,6 +73,13 @@ export class EvidenceIntelligenceRepository {
     return this.query(context, 'phase_e_authorize_resume_v1', {
       p_candidate: candidateId, p_job: jobId ?? null, p_document: documentId,
     }, z.literal(true));
+  }
+
+  enqueueIngestion(context: WorkspaceReadContext, requestId: string, candidateId: number, jobId: number | undefined,
+    source: Record<string, unknown>) {
+    return this.query(context, 'enqueue_evidence_ingestion_v1', {
+      p_request: requestId, p_candidate: candidateId, p_job: jobId ?? null, p_input: source,
+    }, asyncJobStatus);
   }
 
   ingest(context: WorkspaceReadContext, source: EvidenceIngestion) {

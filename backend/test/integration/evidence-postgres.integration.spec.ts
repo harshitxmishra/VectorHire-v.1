@@ -152,7 +152,8 @@ describe.skipIf(!toolsPath)('Phase E database-backed Nest integration', () => {
         const ingested = await intake(ingestion).expect(201);
         expect(ingested.body).toMatchObject({ current: true, created: true });
         const found = await a(api.get(intelligence + '/candidates/1/dossier?jobId=1')).expect(200);
-        const lead = found.body.evidence.find((hit: { citation: { sourceType: string } }) => hit.citation.sourceType === 'source_code');
+        const lead = found.body.evidence.find((hit: { citation: { sourceType: string; revision: string } }) =>
+          hit.citation.sourceType === 'source_code' && hit.citation.revision === revision);
         expect(lead.citation).toMatchObject({
           revision, collectionStatus: 'complete',
           sourceRef: 'https://github.com/harshitxmishra/vectorhire-v.1/blob/' + revision + '/' + path,

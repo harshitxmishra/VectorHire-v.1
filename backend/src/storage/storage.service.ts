@@ -41,6 +41,31 @@ export class StorageService {
     return !!(this.s3Client && process.env.AWS_S3_BUCKET_NAME);
   }
 
+  async storePrivateSupabaseDocument(key: string, body: Buffer, contentType = 'application/pdf'): Promise<void> {
+    if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
+    if (!/^[0-9a-f-]{36}\/candidates\/[1-9][0-9]{0,15}\/[0-9a-f-]{36}$/.test(key)) throw new Error('Invalid private document key.');
+    // The tenant document signer currently resolves only the private Supabase bucket.
+    // Fail closed if an unrelated S3 upload configuration is enabled.
+    if (this.isConfigured()) throw new Error('Private document storage provider is not supported for this route.');
+    try {
+      const { data, error } = await supabase.storage.from('documents').upload(key, body, { contentType, upsert: false });
+      if (error || !data) throw new Error();
+    } catch {
+      throw new Error('Private document storage is unavailable.');
+    }
+  }
+
+  async deletePrivateSupabaseDocument(key: string): Promise<void> {
+    if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
+    if (!/^[0-9a-f-]{36}\/candidates\/[1-9][0-9]{0,15}\/[0-9a-f-]{36}$/.test(key)) throw new Error('Invalid private document key.');
+    try {
+      const { error } = await supabase.storage.from('documents').remove([key]);
+      if (error) throw new Error();
+    } catch {
+      throw new Error('Private document cleanup failed.');
+    }
+  }
+
   async uploadDocument(
     key: string,
     body: Buffer | Uint8Array | string,
