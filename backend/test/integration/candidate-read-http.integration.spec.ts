@@ -41,6 +41,7 @@ it('serves projected, workspace-scoped candidate reads and fails closed', async 
     expect(outgoing.headers.get('authorization')).toBe(token);
     if (url.pathname === '/auth/v1/user') return Response.json({ id: user });
     if (url.pathname === '/rest/v1/workspace_memberships') {
+      if (scenario === 'membership-schema') return Response.json({ code: 'PGRST205', message: 'private database diagnostic' }, { status: 404 });
       return Response.json(active && url.searchParams.get('workspace_id') === 'eq.' + workspace
         ? [{ workspace_id: workspace, role: 'viewer', workspace: { name: 'Fixture' } }] : []);
     }
@@ -48,6 +49,8 @@ it('serves projected, workspace-scoped candidate reads and fails closed', async 
     dbCalls++;
     expect(outgoing.headers.get('x-workspace-id')).toBe(workspace);
     if (scenario === 'error') return Response.json({ code: 'XX000', message: 'private database diagnostic' }, { status: 500 });
+    if (scenario === 'schema') return Response.json({ code: 'PGRST202', message: 'private database diagnostic' }, { status: 404 });
+    if (scenario === 'permission') return Response.json({ code: '42501', message: 'private database diagnostic' }, { status: 403 });
     if (url.pathname === '/rest/v1/rpc/candidate_directory_v1') {
       const filters = await outgoing.json();
       return Response.json(scenario === 'bad-shape' ? { total: 1, candidates: [{ ...candidate, ai_score: 101 }] }
@@ -107,6 +110,15 @@ it('serves projected, workspace-scoped candidate reads and fails closed', async 
     const error = await read().expect(503);
     expect(error.text).not.toContain('private database diagnostic');
     await read('/1').expect(503);
+    for (const failure of ['schema', 'membership-schema']) {
+      scenario = failure;
+      const incompatible = await read().expect(503);
+      expect(incompatible.body.message).toContain('schema is incompatible');
+      expect(incompatible.text).not.toContain('private database diagnostic');
+    }
+    scenario = 'permission';
+    await read().expect(403);
+    scenario = 'ok';
     vi.stubEnv('NODE_ENV', 'production');
     await read().expect(503);
   } finally {

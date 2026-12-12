@@ -2,6 +2,7 @@ import {
   ForbiddenException, Inject, Injectable, Logger, NotFoundException, PayloadTooLargeException, ServiceUnavailableException,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { isIncompatibleWorkspaceSchema, WORKSPACE_SCHEMA_UNAVAILABLE } from '@/lib/workspaces/database-error';
 import { localPrivateClient } from '@/lib/supabase/local-private-client';
 import { workspaceReadClient, type WorkspaceReadContext } from '../common/workspace-read-client';
 import type {
@@ -56,6 +57,10 @@ export class SensitiveReadsRepository {
     context: WorkspaceReadContext, operation: string, args: Record<string, unknown>, schema: z.ZodType<T>,
   ): Promise<T> {
     const { data, error } = await workspaceReadClient(context).rpc(operation, args);
+    if (isIncompatibleWorkspaceSchema(error?.code)) {
+      this.logger.warn({ event: 'workspace_schema_unavailable', operation, code: error?.code });
+      throw new ServiceUnavailableException(WORKSPACE_SCHEMA_UNAVAILABLE);
+    }
     if (error?.code === '42501') throw new ForbiddenException('Workspace access denied.');
     if (error?.code === 'P0002') throw new NotFoundException('Resource not found.');
     if (error?.code === '54000') throw new PayloadTooLargeException('Request a smaller export batch.');

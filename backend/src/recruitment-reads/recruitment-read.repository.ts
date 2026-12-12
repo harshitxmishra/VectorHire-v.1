@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { z } from 'zod';
+import { isIncompatibleWorkspaceSchema, WORKSPACE_SCHEMA_UNAVAILABLE } from '@/lib/workspaces/database-error';
 import { workspaceReadClient, type WorkspaceReadContext } from '../common/workspace-read-client';
 import type { JobDetail, ReadPage, RecruitmentOverview } from '@/lib/repositories/recruitment-read-contract';
 
@@ -35,6 +36,10 @@ export class RecruitmentReadRepository {
 
   private fail(operation: string, code: string): never {
     if (code === 'P0002') throw new NotFoundException('Candidate not found.');
+    if (isIncompatibleWorkspaceSchema(code)) {
+      this.logger.warn({ event: 'workspace_schema_unavailable', operation, code: code });
+      throw new ServiceUnavailableException(WORKSPACE_SCHEMA_UNAVAILABLE);
+    }
     if (code === '42501') throw new ForbiddenException('Recruitment access is unavailable for this workspace.');
     this.logger.warn({ event: 'recruitment_read_failed', operation, code: /^[A-Z0-9]{5,12}$/.test(code) ? code : 'unknown' });
     throw new ServiceUnavailableException('Recruitment reads are temporarily unavailable.');

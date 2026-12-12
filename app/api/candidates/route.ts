@@ -3,8 +3,13 @@ import { getCandidates, getCandidatesPaginated } from "@/lib/services/candidate-
 import { deleteAllCandidates } from "@/lib/services/dataset-service";
 import { verifyServerAuth, requireDestructiveConfirmation } from "@/lib/auth/server-auth";
 import { CandidateSortField, CandidateSortOrder } from "@/lib/repositories/candidate-repository";
+import { legacyHttpOperationsAvailable } from "@/lib/workspaces/legacy-operations";
 
 export async function GET(req: Request) {
+  if (!legacyHttpOperationsAvailable()) {
+    return NextResponse.json({ error: "Legacy candidate reads require isolated fixtures." },
+      { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   const url = new URL(req.url);
   const search = url.searchParams.get("search") || undefined;
   const status = url.searchParams.get("status") || undefined;
@@ -46,9 +51,10 @@ export async function GET(req: Request) {
 
     const data = await getCandidates();
     return NextResponse.json(data);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to fetch candidates.";
-    return NextResponse.json({ error: message }, { status: 500 });
+  } catch {
+    console.warn('legacy_candidate_read_failed');
+    return NextResponse.json({ error: "Candidate reads are temporarily unavailable." },
+      { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }
 

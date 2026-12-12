@@ -86,7 +86,9 @@ export async function safeParseApiResponse<T = unknown>(res: Response): Promise<
     }
 
     if (!res.ok) {
-      const errorMsg = body?.error || body?.message || `Request failed with status ${res.status}`;
+      const errorMsg = (typeof body?.message === 'string' && body.message)
+        || (typeof body?.error === 'string' && body.error)
+        || `Request failed with status ${res.status}`;
       throw new Error(errorMsg);
     }
 

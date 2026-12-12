@@ -33,9 +33,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         error = body.error || HttpStatus[status] || error;
       }
     } else if (exception instanceof Error) {
-      // For general errors, log the actual error message server-side but do not expose stack traces
-      this.logger.error(`Unhandled exception on ${request.method} ${request.url}: ${exception.message}`, exception.stack);
-      message = exception.message || 'Unexpected server error';
+      this.logger.error(`Unhandled exception on ${request.method} ${request.path}`, exception.stack);
     }
 
     response.setHeader('Cache-Control', 'no-store');

@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { z } from 'zod';
+import { isIncompatibleWorkspaceSchema, WORKSPACE_SCHEMA_UNAVAILABLE } from '@/lib/workspaces/database-error';
 import { workspaceReadClient, type WorkspaceReadContext } from '../common/workspace-read-client';
 import { CANDIDATE_SORTS, type CandidateReadPage, type CandidateDetail } from '@/lib/repositories/candidate-read-contract';
 
@@ -45,6 +46,10 @@ export class CandidateReadRepository {
   private readonly logger = new Logger(CandidateReadRepository.name);
 
   private fail(operation: string, code: string): never {
+    if (isIncompatibleWorkspaceSchema(code)) {
+      this.logger.warn({ event: 'workspace_schema_unavailable', operation, code: code });
+      throw new ServiceUnavailableException(WORKSPACE_SCHEMA_UNAVAILABLE);
+    }
     if (code === '42501') throw new ForbiddenException('Candidate access is unavailable for this workspace.');
     this.logger.warn({ event: 'candidate_read_failed', operation, code: /^[A-Z0-9]{5,12}$/.test(code) ? code : 'unknown' });
     throw new ServiceUnavailableException('Candidate reads are temporarily unavailable.');

@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { isIncompatibleWorkspaceSchema, WORKSPACE_SCHEMA_UNAVAILABLE } from './database-error';
 import {
   isWorkspaceId, isWorkspaceRole, permits,
   type WorkspaceAccess, type WorkspaceMembership, type WorkspacePermission,
@@ -43,7 +44,8 @@ export async function authorizeWorkspace(
     return {
       access: { ...identity, workspaceId: workspace.id, workspaceName: workspace.name, role: workspace.role },
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof WorkspaceSchemaError) return { status: 503, message: WORKSPACE_SCHEMA_UNAVAILABLE };
     return { status: 503, message: 'Workspace authorization is temporarily unavailable.' };
   }
 }
@@ -65,6 +67,7 @@ export function readWorkspaceSelection(header?: string | null, cookie?: string |
 }
 
 const authOptions = { auth: { persistSession: false, autoRefreshToken: false } };
+class WorkspaceSchemaError extends Error {}
 
 const serverDependencies: WorkspaceAccessDependencies = {
   async identify(token) {
@@ -91,6 +94,10 @@ const serverDependencies: WorkspaceAccessDependencies = {
       .order('workspace_id');
     if (workspaceId) query = query.eq('workspace_id', workspaceId);
     const { data, error } = await query.limit(101);
+    if (isIncompatibleWorkspaceSchema(error?.code)) {
+      console.warn('workspace_membership_schema_unavailable', { code: error?.code });
+      throw new WorkspaceSchemaError();
+    }
     if (error || !data || data.length > 100) throw new Error('Membership lookup unavailable');
     return data.flatMap((row) => {
       const workspace = row.workspace as unknown as { name: unknown } | null;
