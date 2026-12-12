@@ -232,7 +232,7 @@ function CandidatesContent() {
   const urlStatus = searchParams.get('status') ?? 'all';
   const urlCollege = searchParams.get('college') ?? 'all';
   const urlMinScore = Number(searchParams.get('minScore') ?? 0);
-  const urlSortBy = (searchParams.get('sortBy') as CandidateSortField) ?? 'ai_score';
+  const urlSortBy = (searchParams.get('sortBy') as CandidateSortField) ?? 'created_at';
   const urlSortOrder = (searchParams.get('sortOrder') as CandidateSortOrder) ?? 'desc';
   const urlPage = Math.max(1, Number(searchParams.get('page') ?? 1));
   const urlLimit = Math.min(100, Math.max(10, Number(searchParams.get('limit') ?? 20)));
@@ -400,8 +400,9 @@ function CandidatesContent() {
         body: JSON.stringify({ status: newStatus }),
       });
       const updated = await safeParseApiResponse<Candidate>(res);
+      if (!res.ok || updated.id !== candidate.id || updated.status !== newStatus) throw new Error('Candidate status update could not be confirmed.');
       setCandidates((prev) =>
-        prev.map((c) => (c.id === candidate.id ? { ...c, status: updated.status || newStatus } : c))
+        prev.map((c) => (c.id === candidate.id ? { ...c, status: updated.status } : c))
       );
       notifyRef.current(`${candidate.full_name} moved to ${newStatus}`, 'success');
     } catch (err) {
@@ -427,7 +428,8 @@ function CandidatesContent() {
       });
       const body = await safeParseApiResponse<{ updated: number; candidates: Candidate[] }>(res);
 
-      notifyRef.current(`Updated ${body.updated ?? selectedIds.size} candidates to ${bulkStatus}`, 'success');
+      if (!res.ok || !Number.isInteger(body.updated)) throw new Error('Bulk status update could not be confirmed.');
+      notifyRef.current(`Updated ${body.updated} of ${selectedIds.size} candidates to ${bulkStatus}`, body.updated === selectedIds.size ? 'success' : 'info');
       setSelectedIds(new Set());
       triggerRefresh();
     } catch (err) {
@@ -540,7 +542,7 @@ function CandidatesContent() {
             <Dropdown
               value={
                 urlSortBy === 'ai_score'
-                  ? 'Sort: AI Score'
+                  ? 'Sort: Validated AI Score'
                   : urlSortBy === 'full_name'
                   ? 'Sort: Name'
                   : urlSortBy === 'created_at'
@@ -571,7 +573,7 @@ function CandidatesContent() {
               <Option value="asc">Ascending</Option>
             </Dropdown>
 
-            {(urlSearch || urlStatus !== 'all' || urlSortBy !== 'ai_score' || urlSortOrder !== 'desc') && (
+            {(urlSearch || urlStatus !== 'all' || urlSortBy !== 'created_at' || urlSortOrder !== 'desc') && (
               <Button
                 appearance="subtle"
                 icon={<DismissRegular />}
@@ -846,8 +848,8 @@ function CandidatesContent() {
               matchPercentage: matches[activeCandidate.id].match_percentage,
               matchedSkills: matches[activeCandidate.id].matched_skills || [],
               missingSkills: matches[activeCandidate.id].missing_skills || [],
-              experienceMatch: matches[activeCandidate.id].experience_match || 'Good',
-              educationMatch: matches[activeCandidate.id].education_match || 'Aligned',
+              experienceMatch: matches[activeCandidate.id].experience_match || 'Unavailable',
+              educationMatch: matches[activeCandidate.id].education_match || 'Unavailable',
             } : null}
             githubIntel={githubIntel[activeCandidate.id] ? {
               score: githubIntel[activeCandidate.id].score,

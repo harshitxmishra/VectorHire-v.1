@@ -75,15 +75,13 @@ const useStyles = makeStyles({
 
 export default function SettingsPage() {
   const styles = useStyles();
-  const { user, workspaceName, updateWorkspace, updateUser } = useAuth();
+  const { user, workspaceName, selectWorkspace, workspaceOptions, workspaceError, workspacePending, updateUser } = useAuth();
   const notify = useAppToast();
 
   const [activeTab, setActiveTab] = useState<'profile' | 'ai' | 'email' | 'integrations'>('profile');
 
   // Profile Settings
   const [name, setName] = useState(user?.name || 'Recruiting Admin');
-  const [role, setRole] = useState(user?.role || 'Head of Talent');
-  const [workspace, setWorkspace] = useState(workspaceName || 'Enterprise Recruiting');
 
   // AI Settings
   const [aiProvider, setAiProvider] = useState('gemini');
@@ -97,19 +95,12 @@ export default function SettingsPage() {
   );
 
   useEffect(() => {
-    if (user) {
-      setName(user.name);
-      setRole(user.role);
-    }
-    if (workspaceName) {
-      setWorkspace(workspaceName);
-    }
-  }, [user, workspaceName]);
+    if (user?.name) setName(user.name);
+  }, [user?.name]);
 
   const handleSaveProfile = () => {
-    updateUser({ name, role });
-    updateWorkspace(workspace);
-    notify('Profile and workspace settings saved!', 'success');
+    updateUser({ name });
+    notify('Display name updated for this session.', 'success');
   };
 
   const handleSaveAI = () => {
@@ -150,28 +141,43 @@ export default function SettingsPage() {
 
         {activeTab === 'profile' && (
           <div className={styles.card}>
-            <Title3>Recruiter Profile & Node Identity</Title3>
+            <Title3>Workspace access</Title3>
             <div className={styles.formGrid}>
               <Field label="Recruiter Display Name">
                 <Input value={name} onChange={(_, d) => setName(d.value)} />
               </Field>
-              <Field label="Recruiting Role / Title">
-                <Input value={role} onChange={(_, d) => setRole(d.value)} />
+              <Field label="Workspace role">
+                <Input value={user?.role ?? ''} readOnly />
               </Field>
-              <Field label="Workspace Name">
-                <Input value={workspace} onChange={(_, d) => setWorkspace(d.value)} />
+              <Field label="Active workspace">
+                <Input value={workspaceName} readOnly />
               </Field>
               <Field label="Account Email">
-                <Input value={user?.email || 'admin@vectorhire.ai'} disabled />
+                <Input value={user?.email || ''} disabled />
               </Field>
             </div>
+            {workspaceError && <Caption1 role="status">{workspaceError}</Caption1>}
+            {workspaceOptions.length > 0 ? (
+              <Field label="Select workspace">
+                <select value="" disabled={workspacePending} onChange={(event) => selectWorkspace(event.target.value)}>
+                  <option value="" disabled>Choose a workspace</option>
+                  {workspaceOptions.map((workspace) => (
+                    <option key={workspace.id} value={workspace.id}>{workspace.name}</option>
+                  ))}
+                </select>
+              </Field>
+            ) : (
+              <Button onClick={() => selectWorkspace()} disabled={workspacePending || !user}>
+                Choose workspace
+              </Button>
+            )}
             <Button
               appearance="primary"
               icon={<SaveRegular />}
               onClick={handleSaveProfile}
               style={{ alignSelf: 'flex-start', marginTop: '12px' }}
             >
-              Save Profile Changes
+              Update display name
             </Button>
           </div>
         )}

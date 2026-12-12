@@ -122,7 +122,8 @@ export function PriorityCandidatesWidget({
   const styles = useStyles();
 
   const topCandidates = [...candidates]
-    .sort((a, b) => (b.ai_score ?? 0) - (a.ai_score ?? 0))
+    .filter((candidate) => candidate.ai_score != null)
+    .sort((a, b) => (b.ai_score ?? -1) - (a.ai_score ?? -1))
     .slice(0, 6);
 
   const getScoreColor = (score: number | null | undefined) => {

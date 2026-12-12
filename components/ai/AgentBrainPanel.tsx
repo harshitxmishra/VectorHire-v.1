@@ -1,4 +1,5 @@
 'use client';
+import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
@@ -177,13 +178,13 @@ export function AgentBrainPanel({
   const [running, setRunning] = useState(false);
   const [streamProgress, setStreamProgress] = useState(0);
   const [traces, setTraces] = useState<ToolExecutionTrace[]>(
-    initialEvaluation?.tool_traces || []
+    isCurrentEvaluation(initialEvaluation) ? initialEvaluation.tool_traces ?? [] : []
   );
   const [debateTurns, setDebateTurns] = useState<DebateTurn[]>(
-    initialEvaluation?.debate_transcript || []
+    isCurrentEvaluation(initialEvaluation) ? initialEvaluation.debate_transcript ?? [] : []
   );
   const [evaluation, setEvaluation] = useState<AIEvaluationResult | null>(
-    initialEvaluation || null
+    isCurrentEvaluation(initialEvaluation) ? initialEvaluation : null
   );
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [cacheHit, setCacheHit] = useState<boolean>(!!initialEvaluation?.cached);
@@ -193,11 +194,10 @@ export function AgentBrainPanel({
 
   // Sync initial props
   useEffect(() => {
-    if (initialEvaluation) {
-      setEvaluation(initialEvaluation);
-      if (initialEvaluation.tool_traces) setTraces(initialEvaluation.tool_traces);
-      if (initialEvaluation.debate_transcript) setDebateTurns(initialEvaluation.debate_transcript);
-    }
+    const current = isCurrentEvaluation(initialEvaluation) ? initialEvaluation : null;
+    setEvaluation(current);
+    setTraces(current?.tool_traces ?? []);
+    setDebateTurns(current?.debate_transcript ?? []);
   }, [initialEvaluation]);
 
   // Auto-scroll terminal
@@ -220,10 +220,9 @@ export function AgentBrainPanel({
     setStreamProgress(10);
     setStatusMessage('Initiating autonomous ReAct agent & Hiring Committee...');
 
-    if (force) {
-      setTraces([]);
-      setDebateTurns([]);
-    }
+    setEvaluation(null);
+    setTraces([]);
+    setDebateTurns([]);
 
     try {
       const response = await fetchWithAuth(
@@ -237,6 +236,7 @@ export function AgentBrainPanel({
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
+      let terminalEvent = false;
 
       while (true) {
         const { value, done } = await reader.read();
@@ -284,15 +284,19 @@ export function AgentBrainPanel({
             setStatusMessage(`[Debate Turn] ${data.agent} delivered claim`);
             setStreamProgress((prev) => Math.min(prev + 15, 85));
           } else if (event === 'evaluation_complete') {
+            if (!isCurrentEvaluation(data.evaluation)) throw new Error('Incomplete evaluation response.');
+            terminalEvent = true;
             setEvaluation(data.evaluation);
             setStreamProgress(100);
             setStatusMessage(`Evaluation finalized. Verdict: ${data.verdict} (${data.score}/100)`);
             if (onEvaluationComplete) onEvaluationComplete(data.evaluation);
           } else if (event === 'error') {
-            setStatusMessage(`Error: ${data.message}`);
+            terminalEvent = true;
+            setStatusMessage(`Incomplete: ${data.message}`);
           }
         }
       }
+      if (!terminalEvent) throw new Error('Stream ended before a final assessment.');
     } catch (err: any) {
       setStatusMessage(`Stream error: ${err?.message || 'Connection failed'}`);
     } finally {
@@ -300,8 +304,8 @@ export function AgentBrainPanel({
     }
   };
 
-  const verdict = evaluation?.verdict || 'LEAN_HIRE';
-  const score = evaluation?.calibrated_score ?? evaluation?.score ?? 0;
+  const verdict = evaluation?.verdict ?? 'Unavailable';
+  const score = evaluation?.calibrated_score ?? evaluation?.score;
 
   const getVerdictBadgeColor = (v?: CommitteeVerdict | string) => {
     switch (v) {
@@ -417,7 +421,7 @@ export function AgentBrainPanel({
             </Badge>
             <div>
               <div style={{ fontSize: '20px', fontWeight: 700, color: tokens.colorNeutralForeground1 }}>
-                {score} / 100
+                {score == null ? 'Score unavailable' : `${score} / 100`}
               </div>
               <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
                 Hiring Committee Calibrated Engineering Score
@@ -437,7 +441,7 @@ export function AgentBrainPanel({
         onTabSelect={(_, data) => setActiveSubTab(data.value as typeof activeSubTab)}
       >
         <Tab value="debate" icon={<PeopleTeamRegular />}>
-          Hiring Committee Debate ({debateTurns.length})
+          {evaluation ? 'Hiring Committee Debate' : 'Preliminary Debate'} ({debateTurns.length})
         </Tab>
         <Tab value="timeline" icon={<CodeRegular />}>
           Live Tool Execution Trace ({traces.length})

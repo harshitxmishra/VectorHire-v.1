@@ -1,34 +1,91 @@
-/* Fluent UI v9 styles components via Griffel (CSS-in-JS).
-   Global CSS establishes a pristine base reset, smooth typography, and unobtrusive scrollbars. */
+/* VectorHire OS Unified Design System
+   Synthesizing Odoo (odoo.com) App OS clarity & color accents with
+   Recruitly (recruitly.io) recruitment SaaS typography & workflow ergonomics. */
 
-html,
-body {
-  margin: 0;
-  padding: 0;
-  height: 100%;
-  overflow: hidden;
-  font-family:
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI Variable Text",
-    "Segoe UI",
-    Roboto,
-    Helvetica,
-    Arial,
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
+:root {
+  --vh-bg: #f8f9fb;
+  --vh-surface: #ffffff;
+  --vh-surface-muted: #f1f4f9;
+  --vh-border: #e2e8f0;
+  --vh-ink: #0f172a;
+  --vh-ink-muted: #475569;
+  --vh-primary: #3b5bdb;
+  --vh-primary-hover: #2f4bc4;
+  --vh-primary-text: #3b5bdb;
+  --vh-secondary: #0891b2;
+  --bg-color: var(--vh-bg);
+  --text-color: var(--vh-ink);
+  --text-gray-color: var(--vh-ink-muted);
+  --border-color: var(--vh-border);
+  --card-bg: var(--vh-surface);
+  --pill-bg: var(--vh-surface-muted);
+  --transition-main: cubic-bezier(0.11, 0.82, 0.39, 0.92);
+}
+
+.dark {
+  --vh-bg: #0b0e14;
+  --vh-surface: #121620;
+  --vh-surface-muted: #191f2c;
+  --vh-border: #232a3b;
+  --vh-ink: #f3f4f6;
+  --vh-ink-muted: #9ca3af;
+  --vh-primary: #3b5bdb;
+  --vh-primary-hover: #4c6ef5;
+  --vh-primary-text: #638bf0;
+  --vh-secondary: #22d3ee;
+  --bg-color: var(--vh-bg);
+  --text-color: var(--vh-ink);
+  --text-gray-color: var(--vh-ink-muted);
+  --border-color: var(--vh-border);
+  --card-bg: var(--vh-surface);
+  --pill-bg: var(--vh-surface-muted);
 }
 
 * {
   box-sizing: border-box;
+  border-color: var(--vh-border);
+  scrollbar-width: thin;
+  scrollbar-color: var(--vh-border) transparent;
+}
+
+html {
+  scroll-behavior: smooth;
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background-color: var(--vh-bg);
+  color: var(--vh-ink);
+  font-family: var(--font-sans), Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-sans), Inter, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.font-hand {
+  font-family: var(--font-hand), Caveat, cursive;
+}
+
+.font-mono-editorial {
+  font-family: var(--font-mono), "Spline Sans Mono", ui-monospace, monospace;
 }
 
 #__fluent-root {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  font-family: var(--font-sans), Inter, sans-serif !important;
 }
 
 a {
@@ -36,14 +93,95 @@ a {
   text-decoration: none;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Unobtrusive, Theme-Aware Native Scrollbars                                 */
-/* Eliminates 3-sided border boxes and wide grey gutters                      */
-/* -------------------------------------------------------------------------- */
+.link-line {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+.link-line::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  width: 0%;
+  height: 1.5px;
+  background-color: currentColor;
+  transition: width 0.3s var(--transition-main);
+}
+
+.link-line:hover::after {
+  width: 100%;
+}
+
+.ticker-wrap {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ticker-content {
+  display: inline-flex;
+  animation: ticker 32s linear infinite;
+}
+
+.ticker-wrap:hover .ticker-content {
+  animation-play-state: paused;
+}
+
+@keyframes ticker {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+@keyframes pulse-subtle {
+  0%, 100% { opacity: 0.65; }
+  50% { opacity: 1; }
+}
+
+/* Global VectorHire OS restyling of Fluent UI primitives across ALL internal pages */
+#__fluent-root .fui-Button {
+  border-radius: 10px;
+  font-family: var(--font-sans), Inter, sans-serif;
+  font-weight: 600;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+#__fluent-root .fui-Button--primary {
+  background-color: var(--vh-primary);
+  border-color: var(--vh-primary);
+  color: #ffffff;
+}
+
+#__fluent-root .fui-Button--primary:hover {
+  background-color: var(--vh-primary-hover);
+  border-color: var(--vh-primary-hover);
+}
+
+#__fluent-root .fui-Input,
+#__fluent-root .fui-Select select,
+#__fluent-root .fui-Textarea,
+#__fluent-root .fui-Dropdown {
+  border-radius: 10px;
+  background-color: var(--vh-surface);
+  border-color: var(--vh-border);
+}
+
+#__fluent-root .fui-DialogSurface,
+#__fluent-root .fui-DrawerSurface,
+#__fluent-root .fui-MenuPopover {
+  background-color: var(--vh-surface);
+  border: 1px solid var(--vh-border);
+  border-radius: 14px;
+}
+
+#__fluent-root .fui-Title2,
+#__fluent-root .fui-Title1,
+#__fluent-root .fui-Title3 {
+  font-family: var(--font-sans), Inter, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: var(--vh-ink);
 }
 
 ::-webkit-scrollbar {
@@ -52,19 +190,10 @@ a {
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--vh-bg);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: var(--vh-border);
   border-radius: 9999px;
-  border: 1px solid transparent;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
-}
-
-::-webkit-scrollbar-corner {
-  background: transparent;
 }

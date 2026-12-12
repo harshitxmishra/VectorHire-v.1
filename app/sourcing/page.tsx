@@ -178,8 +178,8 @@ export default function SourcingPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           job_description_id: selectedJdId,
-          role_title: selectedJd?.title || 'Senior Software Engineer',
-          requirements: selectedJd?.requirements || 'TypeScript, Node.js, PostgreSQL',
+          role_title: selectedJd?.title,
+          requirements: selectedJd?.requirements,
           max_prospects: 3,
         }),
       });
@@ -188,8 +188,14 @@ export default function SourcingPage() {
         throw new Error(`Sourcing run failed (${res.status})`);
       }
 
-      await loadProspects();
-      notify('Sourcing run completed! New prospects queued for human approval.', 'success');
+      const result = await res.json();
+      const fresh: SourcedProspect[] = result.prospects ?? [];
+      setProspects((prev) => [...fresh, ...prev.filter((item) => !fresh.some((prospect) => prospect.id === item.id))]);
+      if (result.collectionStatus === 'partial') {
+        notify(`Partial collection: ${result.count} prospects queued. Some evidence was unavailable.`, 'info');
+      } else {
+        notify(`Sourcing complete: ${result.count} prospects queued for human approval.`, 'success');
+      }
     } catch (err: any) {
       notify(err?.message || 'Sourcing run failed', 'error');
     } finally {
@@ -215,17 +221,11 @@ export default function SourcingPage() {
         }),
       });
 
-      if (!res.ok) throw new Error(`Action failed with status ${res.status}`);
-
       const result = await res.json();
-      notify(
-        action === 'APPROVE'
-          ? 'Prospect approved and outreach email dispatched!'
-          : action === 'IMPORT'
-          ? 'Prospect imported into active candidate pipeline!'
-          : 'Prospect rejected.',
-        'success'
-      );
+      if (!res.ok || !result.success || result.prospect?.status !== 'REJECTED') {
+        throw new Error(result.error ?? 'Prospect update could not be confirmed.');
+      }
+      notify('Prospect rejection recorded.', 'success');
 
       // Update local prospect state
       setProspects((prev) =>
@@ -368,6 +368,7 @@ export default function SourcingPage() {
           </div>
         ) : (
           filteredProspects.map((prospect) => {
+            const isHistorical = prospect.intelligence_status !== 'validated';
             const isPending = prospect.status === 'PENDING_HUMAN_APPROVAL';
             const draftValue =
               draftTexts[prospect.id] !== undefined
@@ -401,8 +402,8 @@ export default function SourcingPage() {
                         </a>
                       </div>
                       <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
-                        Discovered {new Date(prospect.created_at).toLocaleDateString()} &bull; Cited:{' '}
-                        {prospect.cited_repos?.join(', ') || 'Original Repos'}
+                        Recorded {new Date(prospect.created_at).toLocaleDateString()} ·{' '}
+                        {isHistorical ? 'Historical evidence unverified' : prospect.cited_repos?.join(', ')}
                       </Caption1>
                     </div>
                   </div>
@@ -410,7 +411,7 @@ export default function SourcingPage() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                     <div style={{ textAlign: 'right' }}>
                       <div style={{ fontSize: '18px', fontWeight: 700, color: tokens.colorPaletteGreenForeground1 }}>
-                        {prospect.score} / 100
+                        {prospect.score == null ? 'Unavailable' : `${prospect.score} / 100`}
                       </div>
                       <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
                         Pre-Screen Signal Score
@@ -421,8 +422,7 @@ export default function SourcingPage() {
                   </div>
                 </div>
 
-                {/* Personalized Outreach Draft Box */}
-                <div className={styles.emailDraftBox}>
+                {!isHistorical && <div className={styles.emailDraftBox}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontWeight: 600, fontSize: '13px', color: tokens.colorBrandForeground1 }}>
                       Personalized Outreach Email Draft (AI-Tailored from Code Architecture)
@@ -472,6 +472,7 @@ export default function SourcingPage() {
                   )}
                 </div>
 
+                }
                 {/* HITL Action Bar */}
                 <div className={styles.actionsRow}>
                   {isPending ? (
@@ -488,29 +489,29 @@ export default function SourcingPage() {
                       <Button
                         appearance="secondary"
                         icon={<ArrowImportRegular />}
-                        disabled={isActing}
+                        disabled
                         onClick={() => handleAction(prospect.id, 'IMPORT')}
                       >
-                        Import to Pipeline
+                        Import paused
                       </Button>
 
                       <Button
                         appearance="primary"
                         icon={isActing ? <Spinner size="extra-tiny" /> : <SendRegular />}
-                        disabled={isActing}
+                        disabled
                         onClick={() => handleAction(prospect.id, 'APPROVE')}
                       >
-                        Approve & Send Outreach
+                        Outreach paused
                       </Button>
                     </>
                   ) : prospect.status === 'APPROVED' ? (
                     <Button
                       appearance="secondary"
                       icon={<ArrowImportRegular />}
-                      disabled={isActing}
+                      disabled
                       onClick={() => handleAction(prospect.id, 'IMPORT')}
                     >
-                      Import to Candidate Pipeline
+                      Import paused
                     </Button>
                   ) : null}
                 </div>
