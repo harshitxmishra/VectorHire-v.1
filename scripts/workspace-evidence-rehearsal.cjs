@@ -30,6 +30,7 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
   await apply('_evidence_embedding_preflight.sql');
   await apply('_evidence_resume_authorization.sql');
   await apply('_evidence_ingestion_and_attachment_lifecycle.sql');
+  await apply('_recover_abandoned_document_uploads.sql');
   assert.deepEqual((await db.query("select model,embedding::text as vector from workspace_internal.evidence_embeddings where workspace_id=$1", [workspaceA])).rows,
     [{ model: 'fixture-hash-768-v1', vector }]);
 
@@ -316,7 +317,22 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
   });
   assert.equal((await db.query('select storage_state from workspace_internal.candidate_documents where id=$1', [documentId])).rows[0].storage_state, 'deleted');
 
-  console.log('Phase E SQL passed: grants, isolation, evidence versions, citations/reviews, embedding lifecycle, durable ingestion leases, resume attachment revocation and cleanup recovery.');
+  const abandoned = randomUUID();
+  const activeUpload = randomUUID();
+  await asA(async () => {
+    for (const id of [abandoned, activeUpload]) {
+      await jobJson("select public.reserve_candidate_document_v1(1,$1,'resume',32,$2) as result", [id, documentDigest]);
+    }
+    await assert.rejects(jobJson('select public.recover_abandoned_document_uploads_v1(20) as result'), { code: '42501' });
+  });
+  await db.query("update workspace_internal.candidate_documents set created_at=now()-interval '2 hours' where id=$1", [abandoned]);
+  await asWorker(async () => {
+    assert.equal(await jobJson('select public.recover_abandoned_document_uploads_v1(20) as result'), 1);
+    assert.equal(await jobJson('select public.recover_abandoned_document_uploads_v1(20) as result'), 0);
+  });
+  assert.equal((await db.query('select storage_state from workspace_internal.candidate_documents where id=$1', [abandoned])).rows[0].storage_state, 'cleanup_pending');
+  assert.equal((await db.query('select storage_state from workspace_internal.candidate_documents where id=$1', [activeUpload])).rows[0].storage_state, 'uploading');
+  console.log('Phase E SQL passed: grants, isolation, versions, citations, embedding lifecycle, durable leases, attachment revocation and abandoned upload recovery.');
 }
 
 module.exports = { rehearseEvidence };

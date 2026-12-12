@@ -21,7 +21,9 @@ type WorkerRpc = (name: string, args: Record<string, unknown>) => Promise<{ data
 
 function checked<T>(result: { data: unknown; error: unknown }, schema: z.ZodType<T>, code: string): T {
   if (result.error) throw new Error(code);
-  return schema.parse(result.data);
+  const parsed = schema.safeParse(result.data);
+  if (!parsed.success) throw new Error(code);
+  return parsed.data;
 }
 
 function isUnavailable(error: unknown) {
@@ -121,8 +123,10 @@ export async function processOneEvidenceJob(rpc: WorkerRpc) {
   let heartbeatBusy = false;
   const heartbeat = async () => {
     if (!leaseValid) return false;
-    const response = await rpc('heartbeat_evidence_ingestion_v1', { p_id: claim.id, p_lease: claim.lease });
-    if (response.error || response.data !== true) leaseValid = false;
+    try {
+      const response = await rpc('heartbeat_evidence_ingestion_v1', { p_id: claim.id, p_lease: claim.lease });
+      if (response.error || response.data !== true) leaseValid = false;
+    } catch { leaseValid = false; }
     return leaseValid;
   };
   const timer = setInterval(() => {
@@ -134,13 +138,17 @@ export async function processOneEvidenceJob(rpc: WorkerRpc) {
   try {
     await processEvidence(rpc, claim.id, claim.lease, heartbeat);
   } catch (error) {
-    const failure = error instanceof Error ? error.message : 'temporary_database_error';
+    const failure = error instanceof z.ZodError ? 'invalid_source'
+      : error instanceof Error ? error.message : 'temporary_database_error';
     if (!['source_unavailable', 'embedding_unavailable', 'invalid_source', 'document_revoked'].includes(failure)) {
       // Lost leases and dropped responses are resolved by the database lease/recovery protocol.
       if (failure === 'evidence_load_failed' || failure === 'embedding_cache_read_failed' || failure === 'temporary_database_error') {
         await rpc('fail_evidence_ingestion_v1', { p_id: claim.id, p_lease: claim.lease, p_failure: 'temporary_database_error', p_retryable: true });
         return claim.id;
       }
+      if (leaseValid) await rpc('fail_evidence_ingestion_v1', {
+        p_id: claim.id, p_lease: claim.lease, p_failure: 'temporary_database_error', p_retryable: true,
+      });
       return claim.id;
     }
     if (leaseValid) await rpc('fail_evidence_ingestion_v1', { p_id: claim.id, p_lease: claim.lease,
@@ -159,7 +167,8 @@ export async function processOneDocumentCleanup(rpc: WorkerRpc, storage: Storage
       z.strictObject({ id: z.uuid(), documentId: z.uuid(), storageKey: z.string().min(1).max(300) }).nullable(), 'cleanup_load_failed');
     if (!task) return claim.id;
     await storage.deletePrivateSupabaseDocument(task.storageKey);
-    await rpc('complete_document_cleanup_v1', { p_id: claim.id, p_lease: claim.lease });
+    const completed = await rpc('complete_document_cleanup_v1', { p_id: claim.id, p_lease: claim.lease });
+    if (completed.error) throw new Error('cleanup_completion_unconfirmed');
   } catch {
     await rpc('fail_document_cleanup_v1', { p_id: claim.id, p_lease: claim.lease, p_retryable: true });
   }
@@ -179,8 +188,14 @@ export function evidenceWorkerRpc(): WorkerRpc {
 
 export async function runEvidenceWorkers(rpc: WorkerRpc, storage: StorageService, signal: AbortSignal) {
   const logger = new Logger('WorkspaceEvidenceWorker');
+  let recoveredAt = 0;
   while (!signal.aborted) {
     try {
+      if (Date.now() - recoveredAt >= 60_000) {
+        const recovery = await rpc('recover_abandoned_document_uploads_v1', { p_limit: 20 });
+        checked(recovery, z.number().int().min(0).max(20), 'upload_recovery_unconfirmed');
+        recoveredAt = Date.now();
+      }
       const evidenceId = await processOneEvidenceJob(rpc);
       const cleanupId = await processOneDocumentCleanup(rpc, storage);
       if (evidenceId || cleanupId) continue;

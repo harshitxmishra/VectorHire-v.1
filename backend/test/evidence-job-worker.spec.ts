@@ -8,7 +8,7 @@ vi.mock('../src/evidence-intelligence/local-embedding', () => ({ embedLocally: (
 vi.mock('@/lib/services/repo-interrogator', () => ({ read_file_chunk: (...args: unknown[]) => readRepository(...args) }));
 vi.mock('@/lib/evidence/source-normalization', () => ({ normalizeEvidenceSource: (...args: unknown[]) => normalize(...args) }));
 
-import { processOneEvidenceJob } from '../src/async-jobs/evidence-job.worker';
+import { processOneEvidenceJob, processOneDocumentCleanup } from '../src/async-jobs/evidence-job.worker';
 
 const id = randomUUID();
 const lease = randomUUID();
@@ -52,13 +52,50 @@ it('reuses all cached chunk embeddings without invoking the provider', async () 
   }));
 });
 
-it('skips MiniLM when the worker cache lookup reports a valid existing embedding', async () => {
+it('calls MiniLM exactly once for a missing embedding', async () => {
   const digest = createHash('sha256').update(chunkBody).digest('hex');
   const rpc = makeRpc([digest]);
   await processOneEvidenceJob(rpc);
   expect(rpc).toHaveBeenCalledWith('missing_evidence_job_embeddings_v1', expect.objectContaining({ p_digests: [digest] }));
   expect(embed).toHaveBeenCalledTimes(1);
   expect(embed).toHaveBeenCalledWith([chunkBody]);
+});
+
+it('stops processing after a rejected heartbeat without committing or embedding', async () => {
+  const base = makeRpc([createHash('sha256').update(chunkBody).digest('hex')]);
+  const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
+    if (name === 'heartbeat_evidence_ingestion_v1') throw new Error('connection lost');
+    return base(name);
+  });
+  await processOneEvidenceJob(rpc);
+  expect(embed).not.toHaveBeenCalled();
+  expect(rpc).not.toHaveBeenCalledWith('complete_evidence_ingestion_v1', expect.anything());
+});
+
+it('terminates invalid persisted source input instead of repeatedly leasing it', async () => {
+  const base = makeRpc();
+  const rpc = vi.fn(async (name: string, args: Record<string, unknown>) => {
+    const result = await base(name);
+    if (name === 'load_evidence_ingestion_v1') (result.data as any).input.source.commitSha = 'invalid';
+    return result;
+  });
+  await processOneEvidenceJob(rpc);
+  expect(rpc).toHaveBeenCalledWith('fail_evidence_ingestion_v1', {
+    p_id: id, p_lease: lease, p_failure: 'invalid_source', p_retryable: false,
+  });
+});
+
+it('records cleanup completion failure for durable recovery after storage deletion', async () => {
+  const rpc = vi.fn(async (name: string) => {
+    if (name === 'claim_async_job_v1') return { data: { id, lease }, error: null };
+    if (name === 'load_document_cleanup_v1') return { data: { id, documentId: randomUUID(), storageKey: workspaceId + '/candidates/7/' + randomUUID() }, error: null };
+    if (name === 'complete_document_cleanup_v1') return { data: null, error: { code: '08006' } };
+    return { data: null, error: null };
+  });
+  const remove = vi.fn().mockResolvedValue(undefined);
+  await processOneDocumentCleanup(rpc, { deletePrivateSupabaseDocument: remove } as never);
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(rpc).toHaveBeenCalledWith('fail_document_cleanup_v1', { p_id: id, p_lease: lease, p_retryable: true });
 });
 
 it('records source failures for bounded retry without embedding or completing', async () => {
