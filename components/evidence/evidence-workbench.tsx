@@ -92,6 +92,7 @@ function ScopedWorkbench({ workspaceId, initialJobId, intake }: { workspaceId: s
   const [dataWorkspace, setDataWorkspace] = useState<string | null>(null);
   const contextGeneration = useRef(0);
   const viewRequest = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
   const [dossier, setDossier] = useState<DossierResponse | null>(null);
   const [dossierLoading, setDossierLoading] = useState(false);
   const [dossierError, setDossierError] = useState('');
@@ -146,18 +147,28 @@ function ScopedWorkbench({ workspaceId, initialJobId, intake }: { workspaceId: s
 
   const contextReady = dataWorkspace === workspaceId;
 
+  const beginWorkflowAbort = useCallback(() => {
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    return controller.signal;
+  }, []);
+
+  useEffect(() => () => activeAbortRef.current?.abort(), []);
+
   const loadDossier = useCallback(async () => {
     if (!workspaceId || !candidateId) { setDossierError('Choose a candidate in the active workspace.'); return; }
     const generation = contextGeneration.current;
     const request = ++viewRequest.current;
+    const signal = beginWorkflowAbort();
     setDossier(null); setDossierLoading(true); setDossierError('');
     const query = jobId ? `?jobId=${encodeURIComponent(jobId)}&limit=30` : '?limit=30';
     try {
-      const result = await getJson<DossierResponse>(`/api/v1/evidence-intelligence/candidates/${candidateId}/dossier${query}`, workspaceId);
-      if (generation === contextGeneration.current && request === viewRequest.current) setDossier(result);
-    } catch (error) { if (generation === contextGeneration.current && request === viewRequest.current) setDossierError(error instanceof Error ? error.message : 'Candidate evidence is unavailable.'); }
-    finally { if (generation === contextGeneration.current && request === viewRequest.current) setDossierLoading(false); }
-  }, [candidateId, jobId, workspaceId]);
+      const result = await getJson<DossierResponse>(`/api/v1/evidence-intelligence/candidates/${candidateId}/dossier${query}`, workspaceId, { signal });
+      if (!signal.aborted && generation === contextGeneration.current && request === viewRequest.current) setDossier(result);
+    } catch (error) { if (!signal.aborted && generation === contextGeneration.current && request === viewRequest.current) setDossierError(error instanceof Error ? error.message : 'Candidate evidence is unavailable.'); }
+    finally { if (!signal.aborted && generation === contextGeneration.current && request === viewRequest.current) setDossierLoading(false); }
+  }, [beginWorkflowAbort, candidateId, jobId, workspaceId]);
 
   function toggleCompare(candidate: number) {
     const record = candidates.find((item) => item.id === candidate);
@@ -174,6 +185,7 @@ function ScopedWorkbench({ workspaceId, initialJobId, intake }: { workspaceId: s
   }
 
   function clearWorkflowResults() {
+    activeAbortRef.current?.abort();
     viewRequest.current += 1;
     setDossier(null); setDossierLoading(false); setDossierError(''); setComparison(null); setComparisonSources({}); setComparisonLoading(false); setComparisonError('');
     setInterviewPrep(null); setInterviewLoading(false); setInterviewError(''); setSearchResult(null); setSearchLoading(false); setSearchError('');
@@ -277,19 +289,19 @@ function ScopedWorkbench({ workspaceId, initialJobId, intake }: { workspaceId: s
         <Button type="submit" disabled={directoryLoading}>Search records</Button>
       </form>
       {directoryLoading && <Spinner label="Loading jobs and candidates" />}
-      {directoryError && <p role="alert">{directoryError} <Button onClick={() => setDirectoryAttempt((attempt) => attempt + 1)}>Retry workspace data</Button></p>}
+      {directoryError && <div role="alert">{directoryError} <Button onClick={() => setDirectoryAttempt((attempt) => attempt + 1)}>Retry workspace data</Button></div>}
       {contextReady && (!jobs.length || !candidates.length) && <p role="status">No matching jobs or candidates. Try a different search.</p>}
-      <nav className={css.tabs} aria-label="Recruiter workflows">
+      <div className={css.tabs} role="tablist" aria-label="Recruiter workflows">
         {([['job', 'Job rubric'], ['dossier', 'Candidate dossier'], ['comparison', 'Compare'], ['interview', 'Interview prep'], ['search', 'Evidence search']] as [Tab, string][]).map(([id, label]) =>
-          <Button key={id} aria-pressed={tab === id} appearance={tab === id ? 'primary' : 'subtle'} onClick={() => { clearWorkflowResults(); setTab(id); }}>{label}</Button>)}
-      </nav>
+          <Button key={id} role="tab" aria-selected={tab === id} appearance={tab === id ? 'primary' : 'subtle'} onClick={() => { clearWorkflowResults(); setTab(id); }}>{label}</Button>)}
+      </div>
       {!contextReady && !directoryError && <Spinner label="Loading recruiter workbench" />}
       {contextReady && tab === 'job' && jobId && <JobRubricEditor jobId={Number(jobId)} />}
       {contextReady && tab === 'job' && !jobId && <p role="status">{initialJobId ? 'The linked job is unavailable. Choose a job from your workspace.' : 'Choose a job to view its rubric.'}</p>}
-      {contextReady && tab === 'dossier' && <section className={css.section} aria-labelledby="dossier-title">
+      {contextReady && tab === 'dossier' && <section className={css.section} role="tabpanel" aria-labelledby="dossier-title">
         {candidateId && intake && (intake.resume || intake.repository) && <SourceIntake key={`${jobId}:${candidateId}`}
           workspaceId={workspaceId} candidateId={Number(candidateId)} jobId={jobId ? Number(jobId) : undefined}
-          enabled={intake} />}
+          enabled={intake} onIndexed={() => void loadDossier()} />}
         <Title2 as="h2" id="dossier-title">Candidate evidence dossier</Title2>
         <p>{selectedCandidate ? `${selectedCandidate.full_name} · ${jobId ? jobs.find((job) => String(job.id) === jobId)?.title ?? 'Selected job' : 'All linked jobs'}` : 'Select a candidate.'}</p>
         <div><Button appearance="primary" disabled={dossierLoading || !workspaceId || !candidateId} onClick={() => void loadDossier()}>{dossierLoading ? 'Loading evidence…' : dossier ? 'Refresh evidence' : 'Load evidence'}</Button></div>
