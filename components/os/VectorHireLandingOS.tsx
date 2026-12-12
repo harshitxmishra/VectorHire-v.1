@@ -584,7 +584,7 @@ export function VectorHireLandingOS() {
         </section>
 
         {/* ODOO-INSPIRED APP LAUNCHER & EXPANDING WORKFLOW PREVIEW */}
-        <section id="apps" style={{ padding: '72px 24px', borderBottom: '1px solid var(--vh-border)' }}>
+        <section id="apps" style={{ padding: '72px 24px', borderBottom: '1px solid var(--vh-border)', scrollMarginTop: '72px' }}>
           <div style={{ maxWidth: '1280px', margin: '0 auto' }}>
             <div style={{ textAlign: 'center', maxWidth: '720px', margin: '0 auto 44px' }}>
               <div
@@ -593,7 +593,7 @@ export function VectorHireLandingOS() {
               >
                 VECTORHIRE OPERATING SYSTEM SUITE
               </div>
-              <h2 style={{ fontSize: 'clamp(2rem, 4vw, 3.2rem)', fontWeight: 800, margin: '0 0 12px 0' }}>
+              <h2 style={{ fontSize: 'clamp(2rem, 4vw, 3.2rem)', fontWeight: 800, lineHeight: 1.15, letterSpacing: '-0.025em', margin: '0 0 12px 0' }}>
                 Click any app icon to preview &amp; launch
               </h2>
               <p style={{ fontSize: '15px', color: 'var(--vh-ink-muted)', margin: 0 }}>
@@ -613,6 +613,7 @@ export function VectorHireLandingOS() {
             padding: '72px 24px',
             borderBottom: '1px solid var(--vh-border)',
             backgroundColor: 'var(--vh-surface)',
+            scrollMarginTop: '72px',
           }}
         >
           <div style={{ maxWidth: '1280px', margin: '0 auto' }}>
@@ -620,7 +621,7 @@ export function VectorHireLandingOS() {
               <div className="font-mono-editorial" style={{ fontSize: '11px', color: 'var(--vh-secondary)', fontWeight: 700 }}>
                 RECRUITMENT WORKFLOW INTELLIGENCE
               </div>
-              <h2 style={{ fontSize: 'clamp(2rem, 3.8vw, 3rem)', fontWeight: 800, margin: '8px 0 0 0' }}>
+              <h2 style={{ fontSize: 'clamp(2rem, 3.8vw, 3rem)', fontWeight: 800, lineHeight: 1.15, letterSpacing: '-0.025em', margin: '8px 0 0 0' }}>
                 Designed for high-signal engineering hiring
               </h2>
             </div>
@@ -738,13 +739,13 @@ export function VectorHireLandingOS() {
         </section>
 
         {/* ABOUT VECTORHIRE + QUESTIONS RECRUITERS ASK */}
-        <section id="about" style={{ padding: '72px 24px', borderBottom: '1px solid var(--vh-border)' }}>
+        <section id="about" style={{ padding: '72px 24px', borderBottom: '1px solid var(--vh-border)', scrollMarginTop: '72px' }}>
           <div style={{ maxWidth: '980px', margin: '0 auto' }}>
             <div style={{ textAlign: 'center', marginBottom: '36px' }}>
               <div className="font-mono-editorial" style={{ fontSize: '11px', color: 'var(--vh-secondary)', fontWeight: 700 }}>
                 ABOUT VECTORHIRE &amp; FAQ
               </div>
-              <h2 style={{ fontSize: 'clamp(1.9rem, 3.5vw, 2.8rem)', fontWeight: 800, margin: '8px 0 0 0' }}>
+              <h2 style={{ fontSize: 'clamp(1.9rem, 3.5vw, 2.8rem)', fontWeight: 800, lineHeight: 1.15, letterSpacing: '-0.025em', margin: '8px 0 0 0' }}>
                 Questions recruiters ask
               </h2>
             </div>
