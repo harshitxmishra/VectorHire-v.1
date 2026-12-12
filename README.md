@@ -9,11 +9,11 @@
 </p>
 
 <p align="center">
-  <a href="https://vector-hire-v-1.vercel.app">
-    <img src="https://img.shields.io/badge/Selected%20for-hng.io%20%C2%B7%20Publishing%20Soon-22D3EE?style=for-the-badge&logo=sparkles&logoColor=0B0E14" alt="Selected for hng.io (Publishing Soon)" />
+  <a href="https://agensi.io">
+    <img src="https://img.shields.io/badge/Claude%20Agent%20%C2%B7%20agensi.io-Coming%20Soon-22D3EE?style=for-the-badge&logo=anthropic&logoColor=0B0E14" alt="Claude Agent on agensi.io (Coming Soon)" />
   </a>
   <a href="https://vector-hire-v-1.vercel.app">
-    <img src="https://img.shields.io/badge/Live%20App-vector--hire--v--1.vercel.app-3B5BDB?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Deployment" />
+    <img src="https://img.shields.io/badge/Live%20OS-vector--hire--v--1.vercel.app-3B5BDB?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Deployment" />
   </a>
   <a href="https://vector-hire-v-1.vercel.app/preview">
     <img src="https://img.shields.io/badge/Interactive%20Tour-%2Fpreview-0891B2?style=for-the-badge" alt="Interactive Preview Tour" />
@@ -27,10 +27,11 @@
   <img src="https://img.shields.io/badge/Verified%20Suite-503%20Tests%20Passing-059669?style=flat-square&logo=vitest&logoColor=white" alt="503 Tests Passing" />
 </p>
 
-> [!IMPORTANT]
-> **Selected for `hng.io` — Public Showcase Publishing Soon**
-> VectorHire OS has been selected for **hng.io**, with its dedicated public feature and release story publishing very soon.
-> Try the live application at **[vector-hire-v-1.vercel.app](https://vector-hire-v-1.vercel.app)** or explore the zero-login **[Live Preview Tour](https://vector-hire-v-1.vercel.app/preview)**.
+> [!NOTE]
+> **Deploying as a Claude Agent on [`agensi.io`](https://agensi.io) Soon**
+> Alongside the full web platform, VectorHire is being deployed as a standalone **Claude Agent skill (`SKILL.md`)** for **[agensi.io](https://agensi.io)** — the MCP marketplace for AI agent skills — so Claude Code and compatible agents can load VectorHire's commit-pinned repository interrogation and technical evaluation workflows directly via MCP.
+>
+> Try the live web OS at **[vector-hire-v-1.vercel.app](https://vector-hire-v-1.vercel.app)** or explore the zero-login **[Interactive Preview Tour](https://vector-hire-v-1.vercel.app/preview)**.
 
 ---
 
@@ -167,5 +168,5 @@ Open `http://localhost:3000` for the full VectorHire OS experience or `http://lo
 ---
 
 <p align="center">
-  <strong>VectorHire OS</strong> · Selected for <strong>hng.io</strong> (Showcase Coming Soon) · Repository-wide licensing pending maintainer finalization.
+  <strong>VectorHire OS</strong> · Web OS &amp; Upcoming Claude Agent on <a href="https://agensi.io">agensi.io</a> · Repository-wide licensing pending maintainer finalization.
 </p>
