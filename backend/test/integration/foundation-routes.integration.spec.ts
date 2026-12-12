@@ -14,13 +14,22 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it('returns scoped CSV, durable mutation receipts and queued job status through real Nest routes', async () => {
+it.each(['local', 'hybrid'])('returns scoped CSV, durable mutation receipts and queued status in %s mode', async (mode) => {
   vi.stubEnv('NODE_ENV', 'development');
   vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
   vi.stubEnv('SUPABASE_URL', 'http://127.0.0.1:54321');
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', 'fixture-client');
   vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'fixture-server');
+  const hybridHost = 'abcdefghijklmnopqrst.supabase.co';
+  if (mode === 'hybrid') {
+    vi.stubEnv('VECTORHIRE_HYBRID_STAGING', 'true');
+    vi.stubEnv('VECTORHIRE_STAGING_PROJECT_REF', 'abcdefghijklmnopqrst');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://' + hybridHost);
+    vi.stubEnv('SUPABASE_URL', 'https://' + hybridHost);
+    vi.stubEnv('FRONTEND_URL', 'http://127.0.0.1:3000');
+    vi.stubEnv('CI', ''); vi.stubEnv('VERCEL', '');
+  }
   const subject = randomUUID();
   const workspace = randomUUID();
   const job = randomUUID();
@@ -28,7 +37,7 @@ it('returns scoped CSV, durable mutation receipts and queued job status through 
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const outbound = new Request(input, init);
     const url = new URL(outbound.url);
-    expect(url.hostname).toBe('127.0.0.1');
+    expect(url.hostname).toBe(mode === 'hybrid' ? hybridHost : '127.0.0.1');
     expect(outbound.headers.get('apikey')).toBe('fixture-client');
     expect(outbound.headers.get('authorization')).toBe('Bearer synthetic');
     if (url.pathname === '/auth/v1/user') return Response.json({ id: subject });

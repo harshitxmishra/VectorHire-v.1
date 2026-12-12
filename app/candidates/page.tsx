@@ -1,11 +1,12 @@
+import { scopedOperationsAvailable } from '@/lib/workspaces/scoped-runtime';
 import { CandidateDirectory } from '@/components/candidates/candidate-read-views';
-import { legacyHttpOperationsAvailable, legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
+import { legacyHttpOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 import LegacyDirectory from './legacy-directory';
 
 export default async function CandidatesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const input = await searchParams;
   const legacyAvailable = legacyHttpOperationsAvailable();
-  const scopedAvailable = legacyOperationsAvailable();
+  const scopedAvailable = scopedOperationsAvailable();
   if (legacyAvailable && input.legacy === '1') return <LegacyDirectory />;
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(input)) {

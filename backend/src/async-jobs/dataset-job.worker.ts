@@ -2,7 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import { createClient } from '@supabase/supabase-js';
 import { Logger } from '@nestjs/common';
 import { z } from 'zod';
-import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
+import { scopedOperationsAvailable } from '@/lib/workspaces/scoped-runtime';
 import { asyncJobStatus } from './async-jobs.contract';
 
 const jobLease = z.strictObject({ id: z.string().uuid(), lease: z.string().uuid() }).nullable();
@@ -21,7 +21,7 @@ export async function processOneDatasetJob(rpc: WorkerRpc) {
 export function datasetWorkerRpc(): WorkerRpc {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!legacyOperationsAvailable() || process.env.VECTORHIRE_ASYNC_DATASET_WORKER !== 'true' || !key || !url) {
+  if (!scopedOperationsAvailable() || process.env.VECTORHIRE_ASYNC_DATASET_WORKER !== 'true' || !key || !url) {
     throw new Error('The dataset worker requires an explicitly enabled loopback fixture environment.');
   }
 

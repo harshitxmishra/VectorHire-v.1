@@ -4,7 +4,7 @@ import {
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { normalizeEvidenceSource } from '@/lib/evidence/source-normalization';
-import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
+import { scopedOperationsAvailable } from '@/lib/workspaces/scoped-runtime';
 import type { WorkspaceAccess } from '@/lib/workspaces/access';
 import { readSessionToken } from '@/lib/workspaces/server-access';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -62,7 +62,7 @@ function parse<T>(schema: z.ZodType<T>, input: unknown): T {
 }
 
 function requireLocalIntake() {
-  if (!legacyOperationsAvailable() || process.env.VECTORHIRE_LOCAL_EVIDENCE_INGESTION !== 'true') {
+  if (!scopedOperationsAvailable() || process.env.VECTORHIRE_LOCAL_EVIDENCE_INGESTION !== 'true') {
     throw new ServiceUnavailableException('Evidence fixture ingestion is disabled.');
   }
 }

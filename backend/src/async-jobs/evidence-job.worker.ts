@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
+import { scopedOperationsAvailable } from '@/lib/workspaces/scoped-runtime';
 import { localPrivateClient } from '@/lib/supabase/local-private-client';
 import { extractTextFromBase64 } from '@/lib/services/resume-service';
 import { read_file_chunk } from '@/lib/services/repo-interrogator';
@@ -169,7 +169,7 @@ export async function processOneDocumentCleanup(rpc: WorkerRpc, storage: Storage
 export function evidenceWorkerRpc(): WorkerRpc {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!legacyOperationsAvailable() || process.env.VECTORHIRE_ASYNC_EVIDENCE_WORKER !== 'true' || !key || !url) {
+  if (!scopedOperationsAvailable() || process.env.VECTORHIRE_ASYNC_EVIDENCE_WORKER !== 'true' || !key || !url) {
     throw new Error('The evidence worker requires an explicitly enabled loopback fixture environment.');
   }
   const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },

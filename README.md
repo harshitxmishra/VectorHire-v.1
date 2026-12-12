@@ -9,7 +9,9 @@ VectorHire is a recruiting workspace for organizing candidate records, job requi
 | Synthetic preview | Browse the fixture-backed interface at `/preview`. |
 | Locally verified foundation | Server-verified workspace membership, candidate directory and detail, jobs and interviews, dashboard aggregates, audited CSV export, scoped record changes and durable dataset imports. Offer responses require a matching durable record. |
 | Restricted | Live recruitment, outbound connectors, document ingestion and unverified historical records. Hosted staging and production promotion remain open. |
-| In development | Evidence provenance, retrieval and rubric-based evaluation drafts are tracked separately from the foundation. |
+| Locally verified intelligence | Versioned evidence, hybrid retrieval, evaluation/review, candidate comparison, durable ingestion and attachment cleanup. Hosted verification remains open. |
+
+Hybrid staging runs Next/Nest, workers, MiniLM and PDF extraction locally against a separately approved synthetic Supabase project. Runtime configuration and frontend integration contracts are in [the active handoff](AGENTS.md#active-integration-handoff). Both existing Supabase projects are denied by this gate. This does not establish fully hosted deployment readiness.
 
 ## Architecture
 

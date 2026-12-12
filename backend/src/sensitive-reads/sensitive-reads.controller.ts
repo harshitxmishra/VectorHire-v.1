@@ -12,10 +12,10 @@ import type { WorkspaceAccess } from '@/lib/workspaces/access';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { SensitiveReadsRepository } from './sensitive-reads.repository';
 import { StorageService } from '../storage/storage.service';
-import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
+import { scopedOperationsAvailable } from '@/lib/workspaces/scoped-runtime';
 
 function requireLocalDocumentIntake() {
-  if (!legacyOperationsAvailable() || process.env.VECTORHIRE_LOCAL_RESUME_EXTRACTION !== 'true') {
+  if (!scopedOperationsAvailable() || process.env.VECTORHIRE_LOCAL_RESUME_EXTRACTION !== 'true') {
     throw new ServiceUnavailableException('Private document intake is disabled.');
   }
 }

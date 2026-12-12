@@ -1,3 +1,4 @@
+import { scopedOperationsAvailable } from '@/lib/workspaces/scoped-runtime';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyServerAuth } from '@/lib/auth/server-auth';
 import { isScopedRecruitmentRoute, workspacePermissionForRequest } from '@/lib/workspaces/access';
@@ -8,11 +9,11 @@ export async function proxy(request: NextRequest) {
   if (path === '/api/workspace' || path === '/api/auth/demo' || path === '/api/v1/workspace'
     || /^\/api\/v1\/health(?:\/(?:live|ready))?$/.test(path)) return NextResponse.next();
 
-  if (!legacyOperationsAvailable()) {
+  if (!scopedOperationsAvailable()) {
     return NextResponse.json({ error: 'Recruiting operations are restricted pending workspace data scoping.' }, { status: 503 });
   }
 
-  if (path === '/api/offer-access' && ['GET', 'POST'].includes(request.method)) return NextResponse.next();
+  if (legacyOperationsAvailable() && path === '/api/offer-access' && ['GET', 'POST'].includes(request.method)) return NextResponse.next();
 
   if ((!path.startsWith('/api/v1/') || !isScopedRecruitmentRoute(path)) && !legacyHttpOperationsAvailable()) {
     return NextResponse.json({ error: 'Legacy operations require explicit isolated fixture access.' }, { status: 503 });

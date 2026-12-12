@@ -3,6 +3,7 @@ import { StorageService } from '../src/storage/storage.service';
 import { supabase } from '@/lib/supabase/client';
 
 vi.mock('@/lib/supabase/client', () => ({ supabase: { storage: { from: vi.fn() } } }));
+vi.mock('@/lib/supabase/local-private-client', () => ({ localPrivateClient: () => ({ client: supabase }) }));
 
 beforeEach(() => {
   vi.stubEnv('NODE_ENV', 'development');
