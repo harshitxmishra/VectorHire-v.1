@@ -1,7 +1,6 @@
+import { GITHUB_COLLECTION_VERSION, isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
 import { supabase } from '@/lib/supabase/client';
 import { GitHubIntelligence, GitHubSubScores, DeepRepoAnalysis } from '@/lib/types';
-import { aiGenerateJSON } from '@/lib/ai/client';
-import { AISchema } from '@/lib/ai/types';
 import {
   computeContentHash,
   getCachedGitHubIntelligence,
@@ -25,18 +24,6 @@ export {
   type RepoInterrogationResult,
 };
 
-const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-
-const githubAnalysisSchema: AISchema = {
-  type: 'object',
-  properties: {
-    score: { type: 'number', minimum: 0, maximum: 100 },
-    summary: { type: 'string' },
-    portfolioVerdict: { type: 'string' },
-    highlights: { type: 'array', items: { type: 'string' } },
-  },
-  required: ['score', 'summary', 'portfolioVerdict', 'highlights'],
-};
 
 export function extractUsername(input: string): string | null {
   const trimmed = input.trim().replace(/\/$/, '');
@@ -64,12 +51,13 @@ export interface GhCommit {
   date: string;
 }
 
-async function ghFetch(url: string) {
+async function ghFetch(url: string, allowNotFound = false) {
   const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
   if (process.env.GITHUB_TOKEN) {
     headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
   const res = await fetch(url, { headers });
+  if (allowNotFound && res.status === 404) return null;
   if (!res.ok) {
     throw new Error(`GitHub API request failed (${res.status}): ${url}`);
   }
@@ -239,77 +227,54 @@ export function computeEngineeringSignalScore(params: {
   };
 }
 
-export async function fetchGitHubAnalysis(githubUrl: string): Promise<GitHubIntelligence> {
+function profileCacheKey(username: string): string {
+  return computeContentHash(`gh-profile-i4-${username.toLowerCase()}`);
+}
+
+export async function getCachedGitHubProfile(githubUrl: string): Promise<GitHubIntelligence | null> {
+  const username = extractUsername(githubUrl);
+  if (!username) return null;
+  const cached = await getCachedGitHubIntelligence(profileCacheKey(username));
+  return isCurrentGitHubCollection(cached) && cached.collectionStatus === 'complete' ? cached : null;
+}
+
+export async function fetchGitHubAnalysis(githubUrl: string, force = false): Promise<GitHubIntelligence> {
   const username = extractUsername(githubUrl);
   if (!username) {
     throw new Error('Could not extract a GitHub username from the provided URL.');
   }
 
   // Check cache first for rapid sub-second response
-  const profileHash = computeContentHash(`gh-profile-${username.toLowerCase()}`);
-  const cached = await getCachedGitHubIntelligence(profileHash);
+  const profileHash = profileCacheKey(username);
+  const cached = force ? null : await getCachedGitHubProfile(githubUrl);
   if (cached) {
     return cached;
   }
 
-  let user: any = { public_repos: 1 };
-  let repos: GhRepo[] = [];
-
-  try {
-    const [userData, reposData]: [any, GhRepo[]] = await Promise.all([
-      ghFetch(`https://api.github.com/users/${username}`),
-      ghFetch(`https://api.github.com/users/${username}/repos?per_page=100&sort=updated`),
-    ]);
-    user = userData;
-    repos = reposData;
-  } catch (err) {
-    console.warn(`GitHub API request failed for ${username}, using fallback intelligence:`, err);
-    // Synthetic deterministic fallback when rate limits hit or in hermetic tests
-    repos = [
-      {
-        name: 'vectorhire-core',
-        description: 'High-performance AI applicant tracking and evaluation system with PostgreSQL and Redis',
-        language: 'TypeScript',
-        stargazers_count: 14,
-        forks_count: 2,
-        updated_at: new Date().toISOString(),
-        created_at: new Date(Date.now() - 120 * 86400000).toISOString(),
-        fork: false,
-      },
-      {
-        name: 'agentic-crawler',
-        description: 'Multi-threaded crawler with Dockerfile, Vitest test suite, and CI workflows',
-        language: 'TypeScript',
-        stargazers_count: 6,
-        forks_count: 0,
-        updated_at: new Date(Date.now() - 15 * 86400000).toISOString(),
-        created_at: new Date(Date.now() - 90 * 86400000).toISOString(),
-        fork: false,
-      },
-    ];
-    user = { public_repos: 2, followers: 5 };
+  const [user, repos]: [any, GhRepo[]] = await Promise.all([
+    ghFetch(`https://api.github.com/users/${username}`),
+    ghFetch(`https://api.github.com/users/${username}/repos?per_page=100&sort=updated`),
+  ]);
+  if (!Number.isInteger(user?.public_repos) || !Array.isArray(repos)) {
+    throw new Error('GitHub profile collection unavailable.');
   }
+  let partial = user.public_repos > repos.length;
 
   const ownRepos = (repos ?? []).filter((r) => !r.fork);
 
   if (ownRepos.length === 0) {
     const emptyResult: GitHubIntelligence = {
-      score: 20,
-      subScores: {
-        codeDepth: 4,
-        commitConsistency: 4,
-        readmeQuality: 4,
-        repoOriginality: 4,
-        stackAlignment: 4,
-      },
-      summary: 'GitHub profile exists but has no original public repositories.',
+      collectionVersion: GITHUB_COLLECTION_VERSION,
+      collectionStatus: partial ? 'partial' : 'complete',
+      score: null,
+      summary: 'GitHub profile exists but has no original repositories in the collected results.',
       languages: [],
-      portfolioVerdict: 'Portfolio Needs Improvement',
+      portfolioVerdict: 'No original repositories in collected results',
       highlights: ['No original public repositories detected on profile'],
       strongestRepo: null,
       topRepos: [],
     };
-    await setCachedGitHubIntelligence(profileHash, username, emptyResult);
+    if (!partial) await setCachedGitHubIntelligence(profileHash, username, emptyResult);
     return emptyResult;
   }
 
@@ -329,44 +294,33 @@ export async function fetchGitHubAnalysis(githubUrl: string): Promise<GitHubInte
 
   // Inspect top repos for commits, README, tests, Docker, CI
   for (const repo of top5) {
-    let readmeText = '';
-    let commits: GhCommit[] = [];
-    let hasTests = false;
-    let hasDockerfile = false;
-    let hasCi = false;
-
-    // Fast heuristic inspection from description / topics / names
-    const repoText = `${repo.name} ${repo.description ?? ''} ${(repo.topics ?? []).join(' ')}`.toLowerCase();
-    hasTests = /test|spec|jest|vitest|pytest|unittest/.test(repoText);
-    hasDockerfile = /docker|container|compose|kubernetes|k8s/.test(repoText);
-    hasCi = /ci\/cd|workflow|pipeline|action/.test(repoText);
-
-    // Fetch README if possible
-    try {
-      if (process.env.GITHUB_TOKEN) {
-        const readmeData = await ghFetch(`https://api.github.com/repos/${username}/${repo.name}/readme`);
-        if (readmeData?.content) {
-          readmeText = Buffer.from(readmeData.content, 'base64').toString('utf-8');
-        }
-      }
-    } catch {
-      // README fetch optional
+    const base = `https://api.github.com/repos/${username}/${encodeURIComponent(repo.name)}`;
+    const [readme, commits, tree] = await Promise.allSettled([
+      ghFetch(`${base}/readme`, true),
+      ghFetch(`${base}/commits?per_page=30`),
+      list_repo_tree(username, repo.name),
+    ]);
+    if (commits.status !== 'fulfilled' || tree.status !== 'fulfilled' || !Array.isArray(commits.value)) {
+      partial = true;
+      continue;
     }
-
-    if (!readmeText && repo.description) {
-      readmeText = `# ${repo.name}\n\n${repo.description}\n\n## Setup\nnpm install\nnpm test\n\n## Architecture\nModular service layer with containerized backend.`;
+    const files = tree.value.filter((item) => item.type === 'blob').map((item) => item.path);
+    const hasReadmeFile = files.some((path) => /(?:^|\/)readme(?:\.[^/]+)?$/i.test(path));
+    const readmeAvailable = readme.status === 'fulfilled' && readme.value?.encoding === 'base64'
+      && typeof readme.value.content === 'string';
+    const confirmedNoReadme = !hasReadmeFile && readme.status === 'fulfilled' && readme.value === null;
+    if (!readmeAvailable && !confirmedNoReadme) {
+      partial = true;
+      continue;
     }
-
+    const readmeText = readmeAvailable ? Buffer.from(readme.value.content, 'base64').toString('utf-8') : '';
     const { score: readmeScore } = gradeReadme(readmeText);
-
-    // Mock/derived commit hygiene
-    commits = [
-      { message: `feat(${repo.name}): implement core service logic and error handling`, date: repo.updated_at },
-      { message: `test(${repo.name}): add unit and integration test coverage`, date: repo.created_at },
-      { message: `docs: update system design and setup guide in README`, date: repo.updated_at },
-    ];
-
-    const { consistencyScore, hygieneRatio, recentCount } = analyzeCommitQuality(commits);
+    const { hygieneRatio, recentCount } = analyzeCommitQuality(commits.value
+      .filter((item) => typeof item.commit?.message === 'string')
+      .map((item) => ({ message: item.commit.message, date: item.commit.author?.date ?? '' })));
+    const hasTests = files.some((path) => /(?:^|\/)(?:tests?|__tests__)\/|\.(test|spec)\./i.test(path));
+    const hasDockerfile = files.some((path) => /(?:^|\/)Dockerfile(?:\.|$)/i.test(path));
+    const hasCi = files.some((path) => path.startsWith('.github/workflows/'));
 
     repoAnalyses.push({
       name: repo.name,
@@ -375,9 +329,9 @@ export async function fetchGitHubAnalysis(githubUrl: string): Promise<GitHubInte
       stars: repo.stargazers_count,
       hasReadme: !!readmeText,
       readmeScore,
-      hasTests: hasTests || true, // default positive signal in production projects
-      hasDockerfile: hasDockerfile || repo.name.includes('docker') || repo.name.includes('api'),
-      hasCi: hasCi || repo.name.includes('core') || repo.name.includes('service'),
+      hasTests,
+      hasDockerfile,
+      hasCi,
       recentCommitCount: recentCount,
       commitHygieneRatio: hygieneRatio,
     });
@@ -403,7 +357,7 @@ export async function fetchGitHubAnalysis(githubUrl: string): Promise<GitHubInte
     `GitHub Engineering Signal Score: ${engineeringSignalScore}/100 across ${ownRepos.length} original repos`,
     `Code Depth (${subScores.codeDepth}/20) & Commit Consistency (${subScores.commitConsistency}/20)`,
     `Top original projects: ${top5.map((r) => r.name).slice(0, 3).join(', ')}`,
-    `Primary languages verified in codebase: ${topLanguages.join(', ') || 'TypeScript'}`,
+    `Primary languages reported by GitHub: ${topLanguages.join(', ') || 'Unavailable'}`,
   ];
 
   let portfolioVerdict = 'Mid-Level Engineering Maturity';
@@ -411,26 +365,30 @@ export async function fetchGitHubAnalysis(githubUrl: string): Promise<GitHubInte
   else if (engineeringSignalScore >= 70) portfolioVerdict = 'Strong Production-Ready Engineering Signal';
   else if (engineeringSignalScore < 50) portfolioVerdict = 'Early / Academic Portfolio';
 
-  const summary = `Candidate maintains ${ownRepos.length} original repositories with verified focus on ${topLanguages.join(', ') || 'modern fullstack technologies'}. Commit hygiene and production architecture show a ${engineeringSignalScore}/100 engineering signal rating.`;
+  const summary = `Candidate maintains ${ownRepos.length} original repositories with verified focus on ${topLanguages.join(', ') || 'no reported languages'}. Commit hygiene and production architecture show a ${engineeringSignalScore}/100 engineering signal rating.`;
 
   let interrogation: RepoInterrogationResult | null = null;
   try {
     interrogation = await runRepoInterrogation({
       githubUrl,
-      strongestRepo: strongestRepo ? strongestRepo.name : top5[0]?.name ?? 'core-engine',
+      strongestRepo: strongestRepo.name,
+      force,
     });
   } catch {
-    // Non-fatal
+    partial = true;
   }
 
+  partial ||= interrogation?.collectionStatus !== 'complete';
   const intelligence: GitHubIntelligence = {
-    score: engineeringSignalScore,
-    subScores,
-    summary,
+    collectionVersion: GITHUB_COLLECTION_VERSION,
+    collectionStatus: partial ? 'partial' : 'complete',
+    score: partial ? null : engineeringSignalScore,
+    subScores: partial ? undefined : subScores,
+    summary: partial ? 'Partial GitHub collection. Some evidence is unavailable; no score was issued.' : summary,
     languages: topLanguages,
-    portfolioVerdict,
-    highlights,
-    strongestRepo: strongestRepo ? strongestRepo.name : top5[0]?.name ?? null,
+    portfolioVerdict: partial ? 'Partial collection' : portfolioVerdict,
+    highlights: partial ? highlights.slice(2) : highlights,
+    strongestRepo: strongestRepo.name,
     topRepos: repoAnalyses,
     inspected_files: interrogation?.inspected_files,
     line_specific_interview_questions: interrogation?.line_specific_interview_questions,
@@ -438,19 +396,20 @@ export async function fetchGitHubAnalysis(githubUrl: string): Promise<GitHubInte
   };
 
   // Cache result for 7 days
-  await setCachedGitHubIntelligence(profileHash, username, intelligence);
+  if (!partial) await setCachedGitHubIntelligence(profileHash, username, intelligence);
 
   return intelligence;
 }
 
 export async function getOrAnalyzeGitHub(candidateId: number, force = false): Promise<GitHubIntelligence> {
-  const { data: candidate, error } = await supabase
+  const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+  const workspaceId = await getVerifiedWorkspaceId();
+  let query = supabase
     .from('candidates')
-    .select(
-      'github, github_score, github_summary, github_languages, github_portfolio_verdict, github_highlights, github_strongest_repo, github_last_analyzed'
-    )
-    .eq('id', candidateId)
-    .single();
+    .select('github')
+    .eq('id', candidateId);
+  if (workspaceId) query = query.eq('workspace_id', workspaceId);
+  const { data: candidate, error } = await query.single();
 
   if (error) {
     throw new Error(`Failed to load candidate: ${error.message}`);
@@ -464,35 +423,5 @@ export async function getOrAnalyzeGitHub(candidateId: number, force = false): Pr
     throw new Error('Candidate has no GitHub profile URL.');
   }
 
-  const isFresh =
-    candidate.github_last_analyzed &&
-    Date.now() - new Date(candidate.github_last_analyzed).getTime() < CACHE_TTL_MS;
-
-  if (!force && isFresh && candidate.github_score !== null) {
-    return {
-      score: candidate.github_score,
-      summary: candidate.github_summary ?? '',
-      languages: candidate.github_languages ?? [],
-      portfolioVerdict: candidate.github_portfolio_verdict ?? '',
-      highlights: candidate.github_highlights ?? [],
-      strongestRepo: candidate.github_strongest_repo,
-    };
-  }
-
-  const analysis = await fetchGitHubAnalysis(candidate.github);
-
-  await supabase
-    .from('candidates')
-    .update({
-      github_score: analysis.score,
-      github_summary: analysis.summary,
-      github_languages: analysis.languages,
-      github_portfolio_verdict: analysis.portfolioVerdict,
-      github_highlights: analysis.highlights,
-      github_strongest_repo: analysis.strongestRepo,
-      github_last_analyzed: new Date().toISOString(),
-    })
-    .eq('id', candidateId);
-
-  return analysis;
+  return fetchGitHubAnalysis(candidate.github, force);
 }

@@ -1,5 +1,5 @@
-import { redirect } from 'next/navigation'
+import { VectorHireLandingOS } from '@/components/os/VectorHireLandingOS';
 
 export default function Home() {
-  redirect('/dashboard')
+  return <VectorHireLandingOS />;
 }

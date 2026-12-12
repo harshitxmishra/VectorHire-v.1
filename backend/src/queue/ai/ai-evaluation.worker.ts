@@ -1,3 +1,7 @@
+import { isWorkspaceId } from '@/lib/workspaces/access';
+import { runWithWorkspace } from '@/lib/workspaces/request-context';
+import { UnrecoverableError } from 'bullmq';
+import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import {
   Injectable,
   Logger,
@@ -35,7 +39,9 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
     this.worker = new Worker<AiEvaluationJobData, AiEvaluationJobResult>(
       QUEUE_NAMES.AI_EVALUATION,
       async (job: Job<AiEvaluationJobData, AiEvaluationJobResult>) => {
-        return this.processJob(job);
+        const workspaceId = job.data.workspaceId;
+        if (!workspaceId || !isWorkspaceId(workspaceId)) throw new UnrecoverableError('Job has no verified workspace.');
+        return runWithWorkspace(workspaceId, () => this.processJob(job));
       },
       {
         connection: this.redisClient,
@@ -71,6 +77,7 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
     try {
       // Delegate execution to the existing domain/AI service layer
       const evalResult = await this.aiService.evaluateCandidate(job.data);
+      if (!isCurrentEvaluation(evalResult)) throw new Error('Evaluation incomplete.');
       const durationMs = Date.now() - startTime;
 
       this.structuredLogger.logJobCompleted({
@@ -85,16 +92,7 @@ export class AiEvaluationWorker implements OnModuleInit, OnApplicationShutdown {
 
       return {
         candidateId,
-        score: evalResult.score,
-        summary: evalResult.summary,
-        strengths: evalResult.strengths,
-        weaknesses: evalResult.weaknesses,
-        recommendation: evalResult.recommendation,
-        interviewQuestions: evalResult.interviewQuestions,
-        verdict: evalResult.verdict,
-        calibrated_score: evalResult.calibrated_score ?? evalResult.score,
-        debate_transcript: evalResult.debate_transcript,
-        claim_verification_matrix: evalResult.claim_verification_matrix,
+        ...evalResult,
         correlationId,
         processedAt: new Date().toISOString(),
       };

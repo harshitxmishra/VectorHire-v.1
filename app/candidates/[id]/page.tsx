@@ -1,4 +1,6 @@
 'use client';
+import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
+import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -241,12 +243,19 @@ function CandidateDetailContent() {
   const [aiJobState, setAiJobState] = useState<JobState>('idle');
   const [resumeJobState, setResumeJobState] = useState<JobState>('idle');
   const [githubJobState, setGithubJobState] = useState<JobState>('idle');
-  const [emailJobState, setEmailJobState] = useState<JobState>('idle');
+  const [liveGithub, setLiveGithub] = useState<{ candidateId: number; result: GitHubIntelligence } | null>(null);
 
   // Modals / Drawers
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [assessmentModalOpen, setAssessmentModalOpen] = useState(false);
   const [offerModalOpen, setOfferModalOpen] = useState(false);
+  const [offerRole, setOfferRole] = useState('');
+  const [offerSalary, setOfferSalary] = useState('');
+  const [offerCurrency, setOfferCurrency] = useState('USD');
+  const [offerStart, setOfferStart] = useState('');
+  const [sendingOffer, setSendingOffer] = useState(false);
+  const [offerLink, setOfferLink] = useState('');
+  const [offerDelivery, setOfferDelivery] = useState('');
 
   // Scheduling Form state
   const [scheduleInterviewer, setScheduleInterviewer] = useState('Senior Interviewer');
@@ -264,7 +273,6 @@ function CandidateDetailContent() {
   const [assessmentDeadline, setAssessmentDeadline] = useState('7 days from receipt');
   const [assessmentUrl, setAssessmentUrl] = useState('https://assessments.vectorhire.internal/take');
   const [recruiterName, setRecruiterName] = useState('VectorHire Talent Team');
-  const [sendingEmail, setSendingEmail] = useState(false);
 
   const loadCandidate = useCallback(async () => {
     if (!Number.isFinite(candidateId) || candidateId <= 0) {
@@ -382,6 +390,8 @@ function CandidateDetailContent() {
       });
 
       if (directRes.ok) {
+        const result: unknown = await directRes.json();
+        if (!isCurrentEvaluation(result)) throw new Error('Incomplete evaluation response.');
         setAiJobState('completed');
         notify('AI Evaluation completed successfully', 'success');
         await Promise.all([loadCandidate(), loadTimeline()]);
@@ -445,16 +455,15 @@ function CandidateDetailContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ candidate_id: candidate.id, force }),
       });
-      const body = await safeParseApiResponse<{ score?: number; error?: string }>(res);
+      const body = await safeParseApiResponse<GitHubIntelligence & { error?: string }>(res);
 
-      if (res.ok) {
-        setGithubJobState('completed');
-        notify('GitHub analysis completed successfully', 'success');
-        await Promise.all([loadCandidate(), loadTimeline()]);
-        return;
-      }
+      if (!res.ok || !isCurrentGitHubCollection(body)) throw new Error(body.error || 'GitHub analysis unavailable.');
 
-      throw new Error(body.error || 'GitHub analysis failed');
+      setLiveGithub({ candidateId: candidate.id, result: body });
+      setGithubJobState('completed');
+      notify(body.collectionStatus === 'partial' ? 'Partial GitHub evidence. Score unavailable.' : 'Current GitHub collection ready.',
+        body.collectionStatus === 'partial' ? 'info' : 'success');
+      await loadTimeline();
     } catch (err) {
       setGithubJobState('failed');
       notify(err instanceof Error ? err.message : 'GitHub analysis failed', 'error');
@@ -485,9 +494,10 @@ function CandidateDetailContent() {
         }),
       });
 
-      await safeParseApiResponse(res);
+      const result = await safeParseApiResponse<{ id?: number; booking_status?: string }>(res);
+      if (!result.id || result.booking_status !== 'local_alternative') throw new Error('Could not confirm the local interview record.');
 
-      notify('Interview scheduled successfully', 'success');
+      notify('Local interview recorded. The meeting link is an alternative; no calendar booking or email was sent.', 'info');
       setScheduleModalOpen(false);
       await Promise.all([loadCandidate(), loadInterviews(), loadTimeline(), loadEmailLogs()]);
     } catch (err) {
@@ -505,7 +515,8 @@ function CandidateDetailContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus }),
       });
-      await safeParseApiResponse(res);
+      const result = await safeParseApiResponse<{ id?: number; status?: string }>(res);
+      if (result.id !== interviewId || result.status !== newStatus) throw new Error('Interview update could not be confirmed.');
       notify(`Interview marked as ${newStatus}`, 'success');
       await Promise.all([loadCandidate(), loadInterviews(), loadTimeline()]);
     } catch (err) {
@@ -513,70 +524,35 @@ function CandidateDetailContent() {
     }
   };
 
-  // Dispatch Assessment Email
-  const handleSendAssessmentEmail = async () => {
-    if (!candidate) return;
-    setSendingEmail(true);
-    setEmailJobState('queued');
-    notify('Dispatching assessment email...', 'info');
-
-    try {
-      const res = await fetchWithAuth('/api/emails/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          candidateIds: [candidate.id],
-          type: 'assessment',
-          assessmentTitle,
-          assessmentDeadline,
-          assessmentUrl,
-          recruiterName,
-        }),
-      });
-
-      await safeParseApiResponse(res);
-
-      notify('Assessment email dispatched', 'success');
-      setAssessmentModalOpen(false);
-      setEmailJobState('completed');
-      await Promise.all([loadCandidate(), loadEmailLogs(), loadTimeline()]);
-    } catch (err) {
-      setEmailJobState('failed');
-      notify(err instanceof Error ? err.message : 'Failed to dispatch email', 'error');
-    } finally {
-      setSendingEmail(false);
-    }
-  };
-
-  // Dispatch Offer Email
+  const handleSendAssessmentEmail = () => notify('Assessment email dispatch is paused.', 'info');
   const handleSendOfferEmail = async () => {
     if (!candidate) return;
-    setSendingEmail(true);
-    setEmailJobState('queued');
-    notify('Dispatching employment offer email...', 'info');
-
+    setSendingOffer(true);
+    setOfferLink('');
     try {
-      const res = await fetchWithAuth('/api/emails/send', {
+      const response = await fetchWithAuth('/api/offers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          candidateIds: [candidate.id],
-          type: 'offer',
-          recruiterName,
-        }),
+        body: JSON.stringify({ candidateId: candidate.id, roleTitle: offerRole, annualSalary: Number(offerSalary),
+          currency: offerCurrency, startDate: offerStart, sendEmail: true }),
       });
-
-      await safeParseApiResponse(res);
-
-      notify('Offer email dispatched successfully', 'success');
-      setOfferModalOpen(false);
-      setEmailJobState('completed');
-      await Promise.all([loadCandidate(), loadEmailLogs(), loadTimeline()]);
+      const result = await safeParseApiResponse<{ url?: string; delivery?: string; error?: string }>(response);
+      if (!response.ok || !result.url) throw new Error(result.error ?? 'Could not confirm the offer.');
+      const descriptions: Record<string, string> = {
+        accepted: 'The email provider accepted the offer email.',
+        unconfirmed: 'Email submission could not be confirmed. The private link is available to share.',
+        limited: 'The email limit was reached. Share the private link or submit again later.',
+        closed: 'An offer with these terms is already closed.',
+        share_only: 'The private link is ready to share.',
+      };
+      setOfferLink(result.delivery === 'closed' ? '' : result.url);
+      setOfferDelivery(descriptions[result.delivery ?? 'share_only']);
+      await loadTimeline();
     } catch (err) {
-      setEmailJobState('failed');
-      notify(err instanceof Error ? err.message : 'Failed to dispatch offer email', 'error');
+      setOfferDelivery('');
+      notify(err instanceof Error ? err.message : 'Could not confirm the offer.', 'error');
     } finally {
-      setSendingEmail(false);
+      setSendingOffer(false);
     }
   };
 
@@ -610,17 +586,8 @@ function CandidateDetailContent() {
     );
   }
 
-  const aiEval: AIEvaluationResult | undefined = candidate.ai_evaluation || undefined;
-  const ghAnalysis: GitHubIntelligence | undefined = candidate.github_summary
-    ? {
-        score: candidate.github_score ?? 0,
-        summary: candidate.github_summary,
-        languages: candidate.github_languages ?? [],
-        portfolioVerdict: candidate.github_portfolio_verdict ?? '',
-        highlights: candidate.github_highlights ?? [],
-        strongestRepo: candidate.github_strongest_repo ?? null,
-      }
-    : undefined;
+  const aiEval: AIEvaluationResult | undefined = isCurrentEvaluation(candidate.ai_evaluation) ? candidate.ai_evaluation : undefined;
+  const ghAnalysis = liveGithub?.candidateId === candidate.id ? liveGithub.result : undefined;
 
   const initials = candidate.full_name
     .split(' ')
@@ -685,21 +652,19 @@ function CandidateDetailContent() {
         {/* Unified Intelligence Metrics Strip */}
         <div className={styles.intelligenceBar}>
           <div className={styles.metricCard}>
-            <span className={styles.metricLabel}>AI Fit Score</span>
+            <span className={styles.metricLabel}>Last completed AI fit score</span>
             <span
               className={styles.metricValue}
               style={{
                 color:
-                  (candidate.ai_score ?? 0) >= 80
+                  (aiEval?.score ?? 0) >= 80
                     ? tokens.colorPaletteGreenForeground1
-                    : (candidate.ai_score ?? 0) >= 60
+                    : (aiEval?.score ?? 0) >= 60
                     ? tokens.colorPaletteYellowForeground1
                     : tokens.colorPaletteRedForeground1,
               }}
             >
-              {candidate.ai_score !== null && candidate.ai_score !== undefined
-                ? `${candidate.ai_score} / 100`
-                : 'Not Evaluated'}
+              {aiEval ? `${aiEval.score} / 100` : 'Unavailable'}
             </span>
           </div>
 
@@ -709,15 +674,15 @@ function CandidateDetailContent() {
               className={styles.metricValue}
               style={{
                 color:
-                  (candidate.github_score ?? 0) >= 80
+                  (ghAnalysis?.score ?? 0) >= 80
                     ? tokens.colorPaletteGreenForeground1
-                    : (candidate.github_score ?? 0) >= 60
+                    : (ghAnalysis?.score ?? 0) >= 60
                     ? tokens.colorPaletteYellowForeground1
                     : tokens.colorPaletteRedForeground1,
               }}
             >
-              {candidate.github_score !== null && candidate.github_score !== undefined
-                ? `${candidate.github_score} / 100`
+              {ghAnalysis?.score !== null && ghAnalysis?.score !== undefined
+                ? `${ghAnalysis?.score} / 100`
                 : 'Unanalyzed'}
             </span>
           </div>
@@ -802,11 +767,6 @@ function CandidateDetailContent() {
             {githubJobState === 'processing' && (
               <span className={styles.asyncStatusChip} style={{ backgroundColor: tokens.colorNeutralBackground3, color: tokens.colorPaletteYellowForeground1 }}>
                 <Spinner size="extra-tiny" /> GitHub Processing
-              </span>
-            )}
-            {emailJobState === 'processing' && (
-              <span className={styles.asyncStatusChip} style={{ backgroundColor: tokens.colorBrandBackground2, color: tokens.colorBrandForeground2 }}>
-                <Spinner size="extra-tiny" /> Sending Email
               </span>
             )}
           </div>
@@ -914,7 +874,9 @@ function CandidateDetailContent() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontWeight: 600, color: tokens.colorPaletteGreenForeground1 }}>GitHub Snapshot</span>
                   <Badge appearance="tint" color={ghAnalysis ? 'success' : 'informative'}>
-                    {ghAnalysis ? `${ghAnalysis.score}/100` : 'Not analyzed'}
+                    {ghAnalysis?.score != null ? `${ghAnalysis.score}/100` : ghAnalysis?.collectionStatus === 'partial'
+                      ? 'Partial evidence' : candidate.github_intelligence_status === 'historical_unverified' && !ghAnalysis
+                      ? 'Historical · unverified' : 'Unavailable'}
                   </Badge>
                 </div>
                 <Body2 style={{ color: tokens.colorNeutralForeground2 }}>
@@ -929,7 +891,7 @@ function CandidateDetailContent() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontWeight: 600, color: tokens.colorBrandForeground2 }}>AI Fit Snapshot</span>
                   <Badge appearance="tint" color={aiEval ? 'success' : 'informative'}>
-                    {aiEval ? `${aiEval.score}/100` : 'Not evaluated'}
+                    {aiEval ? `${aiEval.score}/100` : candidate.intelligence_status === 'historical_unverified' ? 'Historical · unverified' : 'Unavailable'}
                   </Badge>
                 </div>
                 <Body2 style={{ color: tokens.colorNeutralForeground2 }}>
@@ -1170,7 +1132,7 @@ function CandidateDetailContent() {
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       {interview.meet_link && (
-                        <a href={interview.meet_link} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+                        <a title="Calendar booking and invitation are unverified" href={interview.meet_link} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
                           <Button appearance="secondary" size="small" icon={<VideoRegular />}>
                             Join Meet
                           </Button>
@@ -1240,7 +1202,7 @@ function CandidateDetailContent() {
                               appearance="tint"
                               color={log.status === 'sent' ? 'success' : log.status === 'failed' ? 'danger' : 'informative'}
                             >
-                              {log.status}
+                              {log.status === 'sent' ? 'Historical submission record · delivery unverified' : log.status === 'pending' ? 'Pending or needs reconciliation' : log.status}
                             </Badge>
                           </div>
                           <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
@@ -1275,7 +1237,7 @@ function CandidateDetailContent() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <span style={{ fontWeight: 600, color: tokens.colorNeutralForeground1 }}>
-                          {event.event_type}
+                          {event.display_label ?? event.event_type}
                         </span>
                         <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
                           {event.created_at ? new Date(event.created_at).toLocaleString() : ''}
@@ -1390,10 +1352,10 @@ function CandidateDetailContent() {
 
             <Button
               appearance="primary"
-              disabled={sendingEmail}
+              disabled
               onClick={handleSendAssessmentEmail}
             >
-              {sendingEmail ? 'Dispatching...' : 'Send Assessment Email'}
+              Email dispatch paused
             </Button>
           </DrawerBody>
         </OverlayDrawer>
@@ -1409,26 +1371,30 @@ function CandidateDetailContent() {
           </DrawerHeader>
           <DrawerBody className={styles.drawerBody}>
             <Body1>
-              Are you sure you want to send an Employment Offer email to <strong>{candidate.email}</strong>?
+              Issue an offer for <strong>{candidate.email}</strong>. The private offer link expires in 7 days.
             </Body1>
-            <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
-              Sending this will automatically transition the candidate stage to &quot;Offer Extended&quot; and record a timeline event.
-            </Caption1>
-
-            <Field label="Recruiter / Team Signature">
-              <Input
-                value={recruiterName}
-                onChange={(_, data) => setRecruiterName(data.value)}
-              />
+            <Field label="Role title" required>
+              <Input value={offerRole} onChange={(_, data) => setOfferRole(data.value)} maxLength={150} />
+            </Field>
+            <Field label="Annual salary" required>
+              <Input type="number" min="0.01" step="0.01" value={offerSalary} onChange={(_, data) => setOfferSalary(data.value)} />
+            </Field>
+            <Field label="Currency code" required>
+              <Input value={offerCurrency} onChange={(_, data) => setOfferCurrency(data.value)} maxLength={3} />
+            </Field>
+            <Field label="Start date" required>
+              <Input type="date" value={offerStart} onChange={(_, data) => setOfferStart(data.value)} />
             </Field>
 
             <Button
               appearance="primary"
-              disabled={sendingEmail}
+              disabled={sendingOffer || !offerRole.trim() || Number(offerSalary) <= 0 || !offerStart}
               onClick={handleSendOfferEmail}
             >
-              {sendingEmail ? 'Sending Offer...' : 'Confirm & Send Offer Email'}
+              {sendingOffer ? 'Issuing offer…' : 'Issue offer and email link'}
             </Button>
+            {offerDelivery && <Caption1 role="status">{offerDelivery}</Caption1>}
+            {offerLink && <Field label="Private offer link"><Input readOnly value={offerLink} /></Field>}
           </DrawerBody>
         </OverlayDrawer>
       </div>

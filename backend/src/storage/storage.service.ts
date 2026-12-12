@@ -6,7 +6,8 @@ import {
   DeleteObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { supabase } from '@/lib/supabase/client';
+import { documentStorage } from '@/lib/supabase/client';
+import { workspaceDocumentPath } from '@/lib/workspaces/request-context';
 
 export interface StorageUploadResult {
   key: string;
@@ -45,6 +46,7 @@ export class StorageService {
     body: Buffer | Uint8Array | string,
     contentType = 'application/pdf'
   ): Promise<StorageUploadResult> {
+    const objectPath = await workspaceDocumentPath(key);
     const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
 
     // 1. Primary: AWS S3
@@ -53,7 +55,7 @@ export class StorageService {
         await this.s3Client.send(
           new PutObjectCommand({
             Bucket: this.bucketName,
-            Key: key,
+            Key: objectPath,
             Body: buffer,
             ContentType: contentType,
           })
@@ -61,7 +63,7 @@ export class StorageService {
 
         const url = await getSignedUrl(
           this.s3Client,
-          new GetObjectCommand({ Bucket: this.bucketName, Key: key }),
+          new GetObjectCommand({ Bucket: this.bucketName, Key: objectPath }),
           { expiresIn: 3600 }
         );
 
@@ -73,13 +75,13 @@ export class StorageService {
 
     // 2. Fallback: Supabase Storage
     try {
-      const { data, error } = await supabase.storage
+      const { data, error } = await documentStorage
         .from('documents')
-        .upload(key, buffer, { contentType, upsert: true });
+        .upload(objectPath, buffer, { contentType, upsert: true });
 
       if (!error && data) {
-        const { data: publicUrlData } = supabase.storage.from('documents').getPublicUrl(key);
-        return { key, url: publicUrlData.publicUrl, provider: 'supabase' };
+        const { data: download } = await documentStorage.from('documents').createSignedUrl(objectPath, 3600);
+        if (download?.signedUrl) return { key, url: download.signedUrl, provider: 'supabase' };
       }
     } catch (err) {
       this.logger.warn(`Supabase storage fallback error for ${key}: ${err}`);
@@ -95,11 +97,12 @@ export class StorageService {
   }
 
   async getPresignedDownloadUrl(key: string, expiresInSeconds = 3600): Promise<string> {
+    const objectPath = await workspaceDocumentPath(key);
     if (this.s3Client && process.env.AWS_S3_BUCKET_NAME) {
       try {
         return await getSignedUrl(
           this.s3Client,
-          new GetObjectCommand({ Bucket: this.bucketName, Key: key }),
+          new GetObjectCommand({ Bucket: this.bucketName, Key: objectPath }),
           { expiresIn: expiresInSeconds }
         );
       } catch (err) {
@@ -109,7 +112,7 @@ export class StorageService {
 
     // Supabase fallback
     try {
-      const { data } = await supabase.storage.from('documents').createSignedUrl(key, expiresInSeconds);
+      const { data } = await documentStorage.from('documents').createSignedUrl(objectPath, expiresInSeconds);
       if (data?.signedUrl) return data.signedUrl;
     } catch {
       // ignore
@@ -119,10 +122,11 @@ export class StorageService {
   }
 
   async deleteDocument(key: string): Promise<void> {
+    const objectPath = await workspaceDocumentPath(key);
     if (this.s3Client && process.env.AWS_S3_BUCKET_NAME) {
       try {
         await this.s3Client.send(
-          new DeleteObjectCommand({ Bucket: this.bucketName, Key: key })
+          new DeleteObjectCommand({ Bucket: this.bucketName, Key: objectPath })
         );
         return;
       } catch (err) {
@@ -131,7 +135,7 @@ export class StorageService {
     }
 
     try {
-      await supabase.storage.from('documents').remove([key]);
+      await documentStorage.from('documents').remove([objectPath]);
     } catch {
       // ignore
     }

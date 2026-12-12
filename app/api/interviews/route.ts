@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     }
 
     const interview = await createInterview(validation.data);
-    return NextResponse.json(interview, { status: 201 });
+    return NextResponse.json({ ...interview, booking_status: 'local_alternative', invitation_status: 'not_attempted' }, { status: 201 });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to schedule interview.';
     return NextResponse.json({ error: message }, { status: 500 });

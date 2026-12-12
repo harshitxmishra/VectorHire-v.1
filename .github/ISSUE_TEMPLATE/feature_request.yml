@@ -1,0 +1,13 @@
+name: Propose a change
+description: Describe the workflow and the outcome you want.
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Problem and proposed outcome
+    validations:
+      required: true
+  - type: textarea
+    id: checks
+    attributes:
+      label: How we can verify it

@@ -6,6 +6,7 @@ import {
 } from '@/lib/services/candidate-service';
 import { validateCandidateStatus } from '@/lib/validation/schemas';
 import { verifyServerAuth } from '@/lib/auth/server-auth';
+import { CandidateNotFoundError } from '@/lib/repositories/candidate-repository';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -46,6 +47,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const data = await updateCandidateStatus(candidateId, validation.data);
     return NextResponse.json(data);
   } catch (err) {
+    if (err instanceof CandidateNotFoundError) return NextResponse.json({ error: err.message }, { status: 404 });
     const message = err instanceof Error ? err.message : 'Failed to update candidate.';
     return NextResponse.json({ error: message }, { status: 500 });
   }
@@ -68,6 +70,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     await deleteCandidate(candidateId);
     return NextResponse.json({ success: true, message: `Candidate ${candidateId} deleted.` });
   } catch (err) {
+    if (err instanceof CandidateNotFoundError) return NextResponse.json({ error: err.message }, { status: 404 });
     const message = err instanceof Error ? err.message : 'Failed to delete candidate.';
     return NextResponse.json({ error: message }, { status: 500 });
   }

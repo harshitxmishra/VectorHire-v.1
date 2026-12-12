@@ -1,3 +1,4 @@
+import { hasEvidenceText, matchesAISchema } from '@/lib/ai/validation';
 import { NextResponse } from 'next/server';
 import { extractTextFromBase64 } from '@/lib/services/resume-service';
 import { aiGenerateJSON } from '@/lib/ai/client';
@@ -22,13 +23,17 @@ export async function POST(req: Request) {
     const file = formData.get('file') as File | null;
     const jobDescription = (formData.get('jobDescription') as string | null) ?? '';
 
-    if (!file || !jobDescription.trim()) {
+    if (!(file instanceof File) || file.size === 0 || !hasEvidenceText(jobDescription)) {
       return NextResponse.json({ error: 'A PDF file and job description are required.' }, { status: 400 });
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const base64 = buffer.toString('base64');
     const resumeText = await extractTextFromBase64(base64, 'application/pdf');
+
+    if (!hasEvidenceText(resumeText)) {
+      return NextResponse.json({ error: 'No readable resume evidence was extracted.' }, { status: 422 });
+    }
 
     const parsed = await aiGenerateJSON({
       prompt: `Compare this resume against the job description. Score matchPercentage 0-100, list matchedSkills and missingSkills, give experienceMatch, educationMatch, and a recommendation.
@@ -41,6 +46,7 @@ ${resumeText}`,
       schema: matchSchema,
     });
 
+    if (!matchesAISchema(parsed, matchSchema)) throw new Error('Invalid resume match result.');
     return NextResponse.json({ ...(parsed as object), resumeText });
   } catch (error) {
     console.error('Resume match failed:', error);

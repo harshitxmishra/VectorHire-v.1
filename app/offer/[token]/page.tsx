@@ -113,6 +113,7 @@ export default function CandidateOfferPortalPage() {
 
   const [loading, setLoading] = useState(true);
   const [offer, setOffer] = useState<OfferLetter | null>(null);
+  const [workspaceName, setWorkspaceName] = useState('');
   const [downloadUrl, setDownloadUrl] = useState<string>('');
   const [isExpired, setIsExpired] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +132,7 @@ export default function CandidateOfferPortalPage() {
       })
       .then((data) => {
         setOffer(data.offer);
+        setWorkspaceName(data.workspaceName);
         setDownloadUrl(data.downloadUrl);
         setIsExpired(data.isExpired);
         setLoading(false);
@@ -156,6 +158,12 @@ export default function CandidateOfferPortalPage() {
       }
 
       const updated = await res.json();
+      if (updated.status !== (action === 'accept' ? 'accepted' : 'declined')) {
+        throw new Error('Offer response could not be confirmed. Reload to check its current status.');
+      }
+      if (updated.status !== (action === 'accept' ? 'accepted' : 'declined')) {
+        throw new Error('Offer response could not be confirmed. Reload before retrying.');
+      }
       setOffer((prev) => (prev ? { ...prev, status: updated.status } : null));
       setDeclineOpen(false);
     } catch (err) {
@@ -202,12 +210,12 @@ export default function CandidateOfferPortalPage() {
           <div>
             {offer.status === 'accepted' && (
               <Badge appearance="filled" color="success" size="large">
-                Accepted
+                Acceptance Recorded
               </Badge>
             )}
             {offer.status === 'declined' && (
               <Badge appearance="filled" color="danger" size="large">
-                Declined
+                Decline Recorded
               </Badge>
             )}
             {offer.status === 'sent' && !isExpired && (
@@ -227,7 +235,7 @@ export default function CandidateOfferPortalPage() {
           <div>
             <h1 className={styles.title}>Offer for {candidateName}</h1>
             <p style={{ color: tokens.colorNeutralForeground3, marginTop: 4 }}>
-              Congratulations! VectorHire is pleased to offer you the position of{' '}
+              Congratulations! {workspaceName} is pleased to offer you the position of{' '}
               <strong>{offer.role_title}</strong>.
             </p>
           </div>
@@ -238,7 +246,7 @@ export default function CandidateOfferPortalPage() {
               style={{ backgroundColor: '#dcfce7', color: '#166534' }}
             >
               <CheckmarkCircle24Filled primaryFill="#16a34a" />
-              <span>You have accepted this offer. Our onboarding team will contact you shortly!</span>
+              <span>An acceptance is recorded for this offer.</span>
             </div>
           )}
 
@@ -248,7 +256,7 @@ export default function CandidateOfferPortalPage() {
               style={{ backgroundColor: '#fee2e2', color: '#991b1b' }}
             >
               <DismissCircle24Filled primaryFill="#dc2626" />
-              <span>You have declined this offer. Thank you for your time throughout the process.</span>
+              <span>A decline is recorded for this offer.</span>
             </div>
           )}
 
@@ -300,7 +308,7 @@ export default function CandidateOfferPortalPage() {
               icon={<ArrowDownload24Regular />}
               appearance="secondary"
             >
-              Download Formal Offer Letter (PDF / HTML)
+              View offer letter (HTML)
             </Button>
           </div>
 

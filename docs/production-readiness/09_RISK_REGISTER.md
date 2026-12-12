@@ -1,0 +1,25 @@
+# Risk register
+
+Severity reflects impact and current evidence. Owners are role assignments to confirm at kickoff.
+
+| Risk | Rating and evidence | Mitigation and exit evidence | Owner |
+|---|---|---|---|
+| Public candidate access or mutation | Critical, direct DB closure verified, application perimeter partial | [C1 evidence](15_C1_CONTAINMENT_RUNBOOK.md#approval-b-execution) verifies the committed table, column, sequence, and RPC revocations and Vercel protection. Bypasses, direct origin, workers and attachments remain open. | Security |
+| Future schema changes reintroduce grants | High, postgres and supabase_admin default ACLs still grant new public objects to client roles | Freeze production schema changes during C1. Confirm configured Data API schemas, then review default ACLs and approve a separate scoped change before migrations resume. | Security + database owner |
+| Missing workspace ownership | Critical, single-workspace role defaults and status lookups | Membership and scoped references, two-tenant denial matrix, quarantine ambiguous legacy data | Backend |
+| False evidence and favorable error verdicts | High in production. Local I1 covers collection and I2 blocks favorable fallback, malformed evaluations and historical replay in active evaluation paths. | [I1 evidence](17_I1_LOCAL_ACCEPTANCE.md) · [I2 evidence](18_I2_LOCAL_ACCEPTANCE.md). Production restrictions remain. I3 locally accepted. [I4 and integrated local review](20_I4_PHASE_I_LOCAL_ACCEPTANCE.md) covers historical reads. Staging verification remains open. | AI |
+| False claim of durable write or external delivery | High in production. I3 locally restricts unsupported outbound actions and confirms retained local writes. | [I3 acceptance](19_I3_LOCAL_ACCEPTANCE.md). Staging/promotion remain open. Durable execution, idempotency and provider reconciliation remain T3/T4 requirements. | Backend |
+| Feature loss during cutover | High, pages span legacy routes and backend DTOs | Map each active caller and prove positive parity in synthetic staging. Record prototype scope and explicit deprecation | Product |
+| Unplanned recurring spend | Medium-high, co-location sizing, region, staging and recovery tier unverified | Approve spend ceiling, load-test initial sizing, cap inference and add capacity only on triggers | Platform |
+| Backend inaccessible through Vercel | High, repeated health 500 | Trace source, configure explicit backend origin, prove end-to-end synthetic job | Platform |
+| Duplicate outreach, calendar, offer actions | High, approval and provider calls span systems | Explicit approval, idempotent intent, reconcile provider timeout and worker retry | Backend |
+| Read compatibility breaks when auth is enforced | High, legacy dashboard and raw fetch consumers | Protected adapters, contract tests and scoped migration, public gate during rollback | Frontend |
+| Preview uses production data | High, bindings unverified | Dedicated environments and deployment-time isolation verification | Release |
+| Data and job loss | High, recovery and active Redis tier unverified | Persist intents, restore backup and reconcile queued work before reopen | Platform |
+| Secret or sensitive output in model/tooling | High, multiple providers and externally sourced text | Scope secrets, validate output, redact telemetry and test malicious fixtures | Security + AI |
+| Agensi script incompatibility or inability to test pre-listing | High, relative imports conflict with runtime docs and delivery starts after approval | Emulate isolation first, obtain an approved limited live proof, verify exact package before wider release | Skill |
+| Weak market claim and accessibility | Medium, observed public copy and nested controls | Evidence-backed demo copy, human action clarity, WCAG checks and keyboard trials | Product |
+| Region, costs and compliance obligations | High, deployment and buyer constraints unverified | Approved topology, cost review and data-processing assessment before pilot | Platform + data owner |
+| Historical results enter active review or external outcome metrics | I4 local gate. Old scores, traces, prospective evidence and ambiguous action states are excluded from active ranking or qualified in read views. | [I4 and integrated local review](20_I4_PHASE_I_LOCAL_ACCEPTANCE.md). Preserve the archive, review representative staging records, and restore durable match ranking after versioned storage. | Product + AI |
+| Workspace role spoofing or unscoped recruiting | T1a local identity uses active server membership. Hosted legacy recruiting routes remain restricted. | [T1a evidence](21_T1A_ENGINEERING_AND_PUBLICATION.md). Require T1b/T1c, scoped repositories, tenant-aware queues and staging checks. | Security + backend |
+| Source publication exposes data or invokes deployment | Public repository, branch protection flag off, historical default-branch deployment hook present remotely until approved review. | Audit the publication range, verify GitHub and Vercel triggers, install rules only with owner approval. | Repository owner + release |
