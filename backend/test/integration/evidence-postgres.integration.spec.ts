@@ -121,7 +121,7 @@ describe.skipIf(!toolsPath)('Phase E database-backed Nest integration', () => {
     const { rehearseWorkspace } = requireFixture('../../../scripts/check-workspace-tenant-enforcement.cjs') as {
       rehearseWorkspace(path: string, args: string[], verify: (fixture: Fixture) => Promise<void>): Promise<void>;
     };
-    await rehearseWorkspace(toolsPath!, ['--phase-e'], async (fixture) => {
+    await rehearseWorkspace(toolsPath!, ['--phase-e', '--contained-baseline'], async (fixture) => {
       connectFixtureDatabase(fixture);
       const module = await Test.createTestingModule({
         imports: [AuthModule, EvidenceIntelligenceModule],

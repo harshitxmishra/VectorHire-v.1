@@ -10,6 +10,7 @@ describe('identity module dependency direction', () => {
   it('keeps the authorization service independent of Next, Nest and recruiting persistence', () => {
     const service = readFileSync('lib/workspaces/server-access.ts', 'utf8');
     const imports = [...service.matchAll(/from ['"]([^'"]+)['"]/g)].map((match) => match[1]);
-    expect(imports.sort()).toEqual(['./access', '@supabase/supabase-js']);
+    expect(imports.sort()).toEqual(['./access', './database-error', '@supabase/supabase-js']);
+    expect(readFileSync('lib/workspaces/database-error.ts', 'utf8')).not.toMatch(/^(?:import|export\s+.+\s+from)\s/m);
   });
 });

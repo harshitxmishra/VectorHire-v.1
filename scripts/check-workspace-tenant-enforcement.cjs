@@ -98,8 +98,46 @@ async function rehearseWorkspace(testTools, args = [], verifyEvidence) {
     const enforcement = files.find((f) => f.endsWith('_workspace_tenant_enforcement.sql'));
     const migration = (name) => fs.readFileSync(path.join(dir, name), 'utf8');
     const sql = migration(enforcement);
+    const contained = args.includes('--contained-baseline');
+    const legacyRows = () => db.query(`select
+      (select to_jsonb(c)-'workspace_id' from public.candidates c where id=-1) as candidate,
+      (select to_jsonb(j)-'workspace_id' from public.job_descriptions j where id=-1) as job`);
+    let baselineRows;
     await db.exec(fs.readFileSync(path.join(root, 'supabase/master_schema.sql'), 'utf8'));
     for (const name of files.filter((f) => f < enforcement)) {
+      if (contained && name.endsWith('_workspace_identity.sql')) {
+        await db.exec(`do $$
+          declare rel record; cols text; policy record; routine record;
+          begin
+            for rel in select oid,relname from pg_class where relnamespace='public'::regnamespace and relkind='r' loop
+              execute format('alter table public.%I enable row level security',rel.relname);
+              execute format('revoke all on public.%I from public,anon,authenticated',rel.relname);
+              select string_agg(quote_ident(attname), ',') into cols from pg_attribute
+                where attrelid=rel.oid and attnum>0 and not attisdropped;
+              execute format('revoke all (%s) on public.%I from public,anon,authenticated',cols,rel.relname);
+              execute format('grant select on public.%I to service_role',rel.relname);
+            end loop;
+            for policy in select tablename,policyname from pg_policies where schemaname='public' loop
+              execute format('drop policy %I on public.%I',policy.policyname,policy.tablename);
+            end loop;
+            revoke all on all sequences in schema public from public,anon,authenticated;
+            for routine in select oid::regprocedure as signature from pg_proc
+              where pronamespace='public'::regnamespace and proname in
+                ('import_dataset_atomic','match_candidates_to_job','rollback_dataset_upload') loop
+              execute format('revoke execute on function %s from public,anon,authenticated',routine.signature);
+            end loop;
+          end $$;
+          insert into public.candidates(id,full_name,email) overriding system value values (-1,'Pre-migration record','historical@example.test');
+          insert into public.job_descriptions(id,title,requirements) overriding system value values (-1,'Pre-migration job','Fixture');`);
+        baselineRows = (await legacyRows()).rows;
+        const snapshot = await db.query(`select relrowsecurity,
+          has_any_column_privilege('authenticated',oid,'SELECT') as authenticated,
+          has_any_column_privilege('anon',oid,'SELECT') as anon,
+          has_table_privilege('service_role',oid,'SELECT') as service
+          from pg_class where oid='public.candidates'::regclass`);
+        assert.deepEqual(snapshot.rows, [{ relrowsecurity: true, authenticated: false, anon: false, service: true }]);
+        assert.equal((await db.query("select to_regnamespace('workspace_internal') is null as absent")).rows[0].absent, true);
+      }
       let contents = migration(name);
       // Native rehearsal uses the actual cache DDL. WASM additionally runs
       // the complete pgvector migration, including its matching function.
@@ -107,6 +145,10 @@ async function rehearseWorkspace(testTools, args = [], verifyEvidence) {
         contents = contents.slice(contents.indexOf('-- 3. AI Evaluation Cache'), contents.indexOf('-- 5. pgvector'));
       }
       try { await db.exec(contents); } catch (error) { throw new Error('Migration failed: ' + name, { cause: error }); }
+    }
+    if (contained) {
+      assert.deepEqual((await legacyRows()).rows, baselineRows);
+      assert.equal((await db.query('select workspace_id from public.candidates')).rows[0].workspace_id, null);
     }
 
     async function fingerprint(table, id, client = db) {
@@ -471,6 +513,23 @@ async function rehearseWorkspace(testTools, args = [], verifyEvidence) {
       const fixture = { db, role, userA, userB, workspaceA, workspaceB };
       await rehearseEvidence({ ...fixture, files, migration, extensionsSchema: args.includes('--phase-e-extensions') });
       await verifyEvidence?.(fixture);
+    }
+
+    if (contained) {
+      const [original] = baselineRows;
+      const [final] = (await legacyRows()).rows;
+      for (const kind of ['candidate', 'job']) {
+        assert(final[kind], 'Migrated legacy ' + kind + ' must still exist');
+        for (const [field, value] of Object.entries(original[kind])) assert.deepEqual(final[kind][field], value);
+      }
+      assert.deepEqual((await db.query(`select
+        (select workspace_id from public.candidates where id=-1) as candidate,
+        (select workspace_id from public.job_descriptions where id=-1) as job`)).rows,
+        [{ candidate: null, job: null }]);
+      await role('authenticated', userA, workspaceA, async () => {
+        assert.deepEqual((await db.query('select id from public.candidates where id=-1')).rows, []);
+      });
+      console.log('Containment baseline rehearsal preserved pre-migration candidate and job records in quarantine.');
     }
 
     if (connect) {
