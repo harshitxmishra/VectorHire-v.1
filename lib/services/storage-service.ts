@@ -45,7 +45,7 @@ export async function uploadDocument(
   body: Buffer | Uint8Array | string,
   contentType = 'application/pdf'
 ): Promise<StorageUploadResult> {
-    if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
+  if (!legacyOperationsAvailable()) throw new Error('Document storage is restricted pending workspace authorization.');
   const s3 = getS3Client();
   const bucket = process.env.AWS_S3_BUCKET_NAME;
 
@@ -64,12 +64,12 @@ export async function uploadDocument(
       const downloadUrl = await getSignedUrl(
         s3,
         new GetObjectCommand({ Bucket: bucket, Key: key }),
-        { expiresIn: 3600 }
+        { expiresIn: 900 }
       );
 
       return { key, url: downloadUrl, provider: 's3' };
-    } catch (err) {
-      console.warn('S3 upload failed, attempting fallback storage:', err);
+    } catch {
+      throw new Error('Private document storage is unavailable.');
     }
   }
 
@@ -81,22 +81,15 @@ export async function uploadDocument(
       .upload(key, buffer, { contentType, upsert: true });
 
     if (!error && data) {
-      const { data: publicUrlData } = supabase.storage.from('documents').getPublicUrl(key);
-      return { key, url: publicUrlData.publicUrl, provider: 'supabase' };
+      const { data: signed, error: signingError } = await supabase.storage.from('documents').createSignedUrl(key, 900);
+      if (!signingError && signed?.signedUrl) return { key, url: signed.signedUrl, provider: 'supabase' };
+      await supabase.storage.from('documents').remove([key]).catch(() => undefined);
     }
-  } catch (err) {
-    console.warn('Supabase storage upload failed:', err);
+  } catch {
+    // Return a failure instead of exposing bytes through a public URL or data URI.
   }
 
-  // 3. Fallback: In-memory / data URL preview
-  const base64 = Buffer.isBuffer(body)
-    ? body.toString('base64')
-    : Buffer.from(body).toString('base64');
-  return {
-    key,
-    url: `data:${contentType};base64,${base64}`,
-    provider: 'local',
-  };
+  throw new Error('Private document storage is unavailable.');
 }
 
 export async function getPresignedDownloadUrl(key: string, expiresIn = 3600): Promise<string> {
@@ -111,20 +104,20 @@ export async function getPresignedDownloadUrl(key: string, expiresIn = 3600): Pr
         new GetObjectCommand({ Bucket: bucket, Key: key }),
         { expiresIn }
       );
-    } catch (err) {
-      console.warn('Failed to generate S3 presigned URL:', err);
+    } catch {
+      throw new Error('Private document link is unavailable.');
     }
   }
 
-  // Fallback to Supabase signed URL or public URL
+  // Only short-lived private links are allowed.
   try {
-    const { data } = await supabase.storage.from('documents').createSignedUrl(key, expiresIn);
-    if (data?.signedUrl) return data.signedUrl;
+    const { data, error } = await supabase.storage.from('documents').createSignedUrl(key, Math.min(expiresIn, 900));
+    if (!error && data?.signedUrl) return data.signedUrl;
   } catch {
-    // fallback
+    // Return an explicit failure below.
   }
 
-  return '';
+  throw new Error('Private document link is unavailable.');
 }
 
 export async function deleteDocument(key: string): Promise<void> {
@@ -136,14 +129,11 @@ export async function deleteDocument(key: string): Promise<void> {
     try {
       await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
       return;
-    } catch (err) {
-      console.warn('Failed to delete S3 object:', err);
+    } catch {
+      throw new Error('Private document cleanup failed.');
     }
   }
 
-  try {
-    await supabase.storage.from('documents').remove([key]);
-  } catch {
-    // Ignore
-  }
+  const { error } = await supabase.storage.from('documents').remove([key]);
+  if (error) throw new Error('Private document cleanup failed.');
 }

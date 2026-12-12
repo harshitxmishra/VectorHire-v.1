@@ -18,7 +18,47 @@ describe('Document storage authorization boundary', () => {
     expect(supabase.storage.from).not.toHaveBeenCalled();
   });
 
-  it('preserves local fallback behavior for explicit loopback fixtures', async () => {
+  it('does not fabricate storage success or expose PDF bytes when storage is unavailable', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
+    vi.stubEnv('SUPABASE_URL', 'http://127.0.0.1:54321');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
+    const remove = vi.fn().mockResolvedValue({ error: null });
+    vi.mocked(supabase.storage.from).mockReturnValue({
+      upload: vi.fn().mockResolvedValue({ data: null, error: { message: 'Fixture storage unavailable' } }),
+      createSignedUrl: vi.fn().mockResolvedValue({ data: null, error: { message: 'Fixture storage unavailable' } }),
+      remove,
+    } as never);
+    await expect(uploadDocument('fixture.pdf', Buffer.from('fixture'))).rejects.toThrow('Private document storage is unavailable');
+    await expect(getPresignedDownloadUrl('fixture.pdf')).rejects.toThrow('Private document link is unavailable');
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('returns only a short-lived signed link and rolls back upload if signing fails', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
+    vi.stubEnv('SUPABASE_URL', 'http://127.0.0.1:54321');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', '');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
+    const upload = vi.fn().mockResolvedValue({ data: { path: 'fixture.pdf' }, error: null });
+    const createSignedUrl = vi.fn().mockResolvedValue({ data: { signedUrl: 'https://private.example/signed' }, error: null });
+    const remove = vi.fn().mockResolvedValue({ error: null });
+    vi.mocked(supabase.storage.from).mockReturnValue({ upload, createSignedUrl, remove } as never);
+
+    await expect(uploadDocument('fixture.pdf', Buffer.from('%PDF-synthetic'))).resolves.toEqual({
+      key: 'fixture.pdf', url: 'https://private.example/signed', provider: 'supabase',
+    });
+    expect(createSignedUrl).toHaveBeenCalledWith('fixture.pdf', 900);
+
+    createSignedUrl.mockResolvedValueOnce({ data: null, error: { message: 'sign failed' } });
+    await expect(uploadDocument('fixture.pdf', Buffer.from('%PDF-synthetic'))).rejects.toThrow('Private document storage is unavailable');
+    expect(remove).toHaveBeenCalledWith(['fixture.pdf']);
+  });
+
+  it('surfaces cleanup failure instead of reporting false deletion success', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('VECTORHIRE_LOCAL_FIXTURES', 'true');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:54321');
@@ -26,10 +66,8 @@ describe('Document storage authorization boundary', () => {
     vi.stubEnv('AWS_ACCESS_KEY_ID', '');
     vi.stubEnv('AWS_SECRET_ACCESS_KEY', '');
     vi.mocked(supabase.storage.from).mockReturnValue({
-      upload: vi.fn().mockResolvedValue({ data: null, error: { message: 'Fixture storage unavailable' } }),
-      createSignedUrl: vi.fn().mockResolvedValue({ data: null, error: { message: 'Fixture storage unavailable' } }),
+      remove: vi.fn().mockResolvedValue({ error: { message: 'remove failed' } }),
     } as never);
-    expect(await uploadDocument('fixture.pdf', Buffer.from('fixture'))).toMatchObject({ key: 'fixture.pdf', provider: 'local' });
-    expect(await getPresignedDownloadUrl('fixture.pdf')).toBe('');
+    await expect(deleteDocument('fixture.pdf')).rejects.toThrow('Private document cleanup failed');
   });
 });
