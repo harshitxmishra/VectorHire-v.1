@@ -1,5 +1,7 @@
 # VectorHire development handoff
 
+Current Antigravity execution handoff: [integration results, contracts and blockers](docs/production-readiness/30_ANTIGRAVITY_INTEGRATION_HANDOFF.md). Use `codex/vectorhire-coordination` as the latest application baseline; preserve the active Gemini checkout before synchronization.
+
 Start with [README.md](README.md) for setup, [architecture](docs/ARCHITECTURE.md) for domain contracts, and the [master roadmap](docs/production-readiness/00_MASTER_ROADMAP.md) for milestone status. [Foundation acceptance](docs/production-readiness/26_FOUNDATIONS_LOCAL_ACCEPTANCE.md) records reproducible evidence and outstanding hosted checks.
 
 ## Architecture and working rules
