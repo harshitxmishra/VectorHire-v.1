@@ -91,7 +91,6 @@ async function rehearseFoundations({ db, connect, role, userA, userB, workspaceA
     cancelled = await enqueue(data('cancel-fixture'));
     assert.equal((await json('select public.cancel_async_job_v1($1) as result', [cancelled.id])).state, 'cancelled');
     deniedAfterClaim = await enqueue(data('revoked-fixture'));
-    invalidJob = await enqueue({ datasetName: 'invalid-fixture', rows: [candidateFixture('invalid-row'), candidateFixture('invalid-row')] });
 
     effectCandidate = await write('candidate.create', candidateFixture('effect-fixture'));
     approval = await write('approval.create', { action: 'assessment', payload: effectInput }, effectCandidate.id, effectCandidate.record_version);
@@ -147,6 +146,9 @@ async function rehearseFoundations({ db, connect, role, userA, userB, workspaceA
     assert.equal((await processJob(lease.id, lease.lease)).failureCode, 'authorization_revoked');
   });
   await db.query("update public.workspace_memberships set status='active' where workspace_id=$1 and user_id=$2", [workspaceA, userA]);
+  await asA(async () => {
+    invalidJob = await enqueue({ datasetName: 'invalid-fixture', rows: [candidateFixture('invalid-row'), candidateFixture('invalid-row')] });
+  });
   await asWorker(async () => {
     const invalid = await claim();
     assert.equal(invalid.id, invalidJob.id);
