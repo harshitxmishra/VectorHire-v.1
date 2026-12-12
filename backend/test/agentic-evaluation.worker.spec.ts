@@ -1,3 +1,4 @@
+import { completedEvaluation } from './fixtures/evaluation';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { AiEvaluationWorker } from '../src/queue/ai/ai-evaluation.worker';
 import { AiService } from '../src/ai/ai.service';
@@ -36,18 +37,7 @@ describe('Agentic Evaluation Worker (BullMQ + Redis Concurrency)', () => {
     getCachedEvaluation: vi.fn(),
   };
 
-  const mockScorecard = {
-    score: 94,
-    overall_score: 94,
-    summary: 'Senior distributed systems developer with verified GitHub commits.',
-    strengths: ['NestJS', 'BullMQ', 'AWS'],
-    weaknesses: ['None identified'],
-    recommendation: 'Strong Hire',
-    interviewQuestions: ['Deep dive on Redis queue memory management.'],
-    jd_skill_matrix: [
-      { skill: 'BullMQ', status: 'verified_via_github', evidence: 'Worker implementation in repo' },
-    ],
-  };
+  const mockScorecard = completedEvaluation(94);
 
   beforeEach(() => {
     vi.clearAllMocks();

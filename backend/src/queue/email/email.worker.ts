@@ -6,7 +6,7 @@ import {
   Inject,
   forwardRef,
 } from '@nestjs/common';
-import { Worker, Job } from 'bullmq';
+import { Worker, Job, UnrecoverableError } from 'bullmq';
 import { QUEUE_NAMES } from '../queue.constants';
 import { EmailJobData, EmailJobResult } from './email.types';
 import { createRedisClient } from '../redis.config';
@@ -63,28 +63,8 @@ export class EmailWorker implements OnModuleInit, OnApplicationShutdown {
     });
 
     try {
-      const response = await this.emailService.sendEmails(job.data);
-      const durationMs = Date.now() - startTime;
-
-      this.structuredLogger.logJobCompleted({
-        queue: QUEUE_NAMES.EMAIL_PROCESSING,
-        jobId: job.id,
-        jobName: job.name,
-        correlationId,
-        durationMs,
-        attempt,
-        maxAttempts,
-      });
-
-      return {
-        sent: response.sent,
-        failed: response.failed,
-        skipped: response.skipped,
-        total: candidateIds.length,
-        results: response.results,
-        correlationId,
-        processedAt: new Date().toISOString(),
-      };
+      await this.emailService.sendEmails(job.data);
+      throw new Error('Email execution did not return a reconcilable outcome.');
     } catch (err) {
       const durationMs = Date.now() - startTime;
       this.structuredLogger.logJobFailed({
@@ -95,9 +75,10 @@ export class EmailWorker implements OnModuleInit, OnApplicationShutdown {
         durationMs,
         error: err,
         attempt,
-        maxAttempts,
+        maxAttempts: attempt,
       });
-      throw err;
+      // Once a dispatch path starts, retrying a failed batch can repeat external effects.
+      throw new UnrecoverableError(err instanceof Error ? err.message : 'Email outcome requires reconciliation.');
     }
   }
 

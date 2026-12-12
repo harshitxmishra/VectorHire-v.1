@@ -55,7 +55,9 @@ describe('SupabaseEmailLogRepository', () => {
   it('should mark email log as sent', async () => {
     const mockQuery = {
       update: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockResolvedValue({ data: null, error: null }),
+      eq: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({ data: { id: 1 }, error: null }),
     };
     (supabase.from as any).mockReturnValue(mockQuery);
 
@@ -71,7 +73,9 @@ describe('SupabaseEmailLogRepository', () => {
   it('should mark email log as failed', async () => {
     const mockQuery = {
       update: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockResolvedValue({ data: null, error: null }),
+      eq: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({ data: { id: 1 }, error: null }),
     };
     (supabase.from as any).mockReturnValue(mockQuery);
 

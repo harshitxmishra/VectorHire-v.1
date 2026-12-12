@@ -1,3 +1,4 @@
+import { WorkspaceSelectionRequired } from '../../auth/auth.guard';
 import {
   ExceptionFilter,
   Catch,
@@ -37,7 +38,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       message = exception.message || 'Unexpected server error';
     }
 
+    response.setHeader('Cache-Control', 'no-store');
     response.status(status).json({
+      ...(exception instanceof WorkspaceSelectionRequired ? { workspaces: exception.workspaces } : {}),
       statusCode: status,
       message,
       error: typeof error === 'string' ? error : 'Error',

@@ -145,6 +145,7 @@ describe('Service-to-Repository Integration Boundaries', () => {
     let mockInterviewRepo: {
       findAll: ReturnType<typeof vi.fn>;
       findByCandidateId: ReturnType<typeof vi.fn>;
+      findById: ReturnType<typeof vi.fn>;
       create: ReturnType<typeof vi.fn>;
       updateStatus: ReturnType<typeof vi.fn>;
     };
@@ -157,6 +158,7 @@ describe('Service-to-Repository Integration Boundaries', () => {
       mockInterviewRepo = {
         findAll: vi.fn(),
         findByCandidateId: vi.fn(),
+        findById: vi.fn(),
         create: vi.fn(),
         updateStatus: vi.fn(),
       };
@@ -183,7 +185,8 @@ describe('Service-to-Repository Integration Boundaries', () => {
       mockInterviewRepo.findAll.mockResolvedValue([interview]);
       mockCandidateRepo.findById.mockResolvedValue({ id: 1, full_name: 'John' });
       mockCandidateRepo.updateStatus.mockResolvedValue({ id: 1, status: 'interview scheduled' });
-      mockInterviewRepo.create.mockResolvedValue(interview);
+      mockInterviewRepo.create.mockImplementation(async (input) => ({ ...interview, ...input }));
+      mockInterviewRepo.findById.mockResolvedValue(interview);
       mockInterviewRepo.updateStatus.mockResolvedValue({ ...interview, status: 'completed' });
 
       const all = await service.findAll();

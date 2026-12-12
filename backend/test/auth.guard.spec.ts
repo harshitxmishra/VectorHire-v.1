@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { ExecutionContext, UnauthorizedException, BadRequestException } from '@nestjs/common';
+import { ExecutionContext, BadRequestException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { SupabaseAuthGuard } from '../src/auth/auth.guard';
 import { DestructiveConfirmationGuard } from '../src/common/guards/destructive-confirmation.guard';
@@ -25,6 +25,9 @@ describe('SupabaseAuthGuard & DestructiveConfirmationGuard', () => {
     vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue(isPublic);
     const req: any = {
       headers,
+      path: '/api/v1/candidates',
+      method: 'GET',
+      get: (name: string) => headers[name],
     };
     return {
       switchToHttp: () => ({
@@ -46,7 +49,7 @@ describe('SupabaseAuthGuard & DestructiveConfirmationGuard', () => {
     process.env.NODE_ENV = 'production';
     const context = createMockExecutionContext({});
 
-    await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
   });
 
   it('should NOT trust client-supplied role or workspace headers in production', async () => {
@@ -56,23 +59,12 @@ describe('SupabaseAuthGuard & DestructiveConfirmationGuard', () => {
       'x-demo-role': 'Admin Workspace',
     });
 
-    await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
   });
 
-  it('should provide safe server-controlled dev identity in local development fallback', async () => {
+  it('denies unauthenticated development requests', async () => {
     process.env.NODE_ENV = 'development';
-    const context = createMockExecutionContext({});
-
-    const result = await guard.canActivate(context);
-    expect(result).toBe(true);
-
-    const req = context.switchToHttp().getRequest<any>();
-    expect(req.user).toEqual({
-      id: 'dev-admin-01',
-      email: 'admin@vectorhire.ai',
-      role: 'Admin Workspace',
-      isDemo: true,
-    });
+    await expect(guard.canActivate(createMockExecutionContext())).rejects.toMatchObject({ status: 401 });
   });
 
   it('should enforce x-confirm-destructive header on destructive operations', () => {

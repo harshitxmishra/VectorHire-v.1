@@ -12,6 +12,7 @@ export interface AiEvaluationJobData {
 }
 
 export interface AiEvaluationJobResult {
+  evaluationVersion?: number;
   candidateId?: number;
   score: number;
   summary: string;
@@ -21,7 +22,7 @@ export interface AiEvaluationJobResult {
   interviewQuestions: string[];
   correlationId: string;
   processedAt: string;
-  verdict?: string;
+  verdict?: import('@/lib/types').CommitteeVerdict;
   calibrated_score?: number;
   debate_transcript?: any[];
   claim_verification_matrix?: any[];

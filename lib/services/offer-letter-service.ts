@@ -2,17 +2,14 @@ import crypto from 'crypto';
 import { supabase } from '@/lib/supabase/client';
 import { getAppUrl } from '@/lib/utils/url';
 import { OfferLetter, OfferStatus } from '@/lib/types';
-import { isValidStageTransition } from '@/lib/workflow/hiring-state-machine';
 import { logTimelineEvent } from '@/lib/services/timeline-service';
-import { uploadDocument, getPresignedDownloadUrl } from '@/lib/services/storage-service';
-import { sendCandidateEmail } from '@/lib/services/email-service';
+
+export const OFFER_ISSUANCE_RESTRICTED = 'Offer issuance is paused until duplicate-safe issuance and delivery are available.';
 
 function getSigningSecret(): string {
-  return (
-    process.env.OFFER_SIGNING_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'vectorhire-production-offer-signing-secret-2026'
-  );
+  const secret = process.env.OFFER_SIGNING_SECRET;
+  if (!secret?.trim()) throw new Error('Offer signing is not configured.');
+  return secret;
 }
 
 export interface OfferTokenPayload {
@@ -69,7 +66,12 @@ export function verifyOfferToken(token: string): {
     );
 
     const now = Math.floor(Date.now() / 1000);
-    if (payload.exp && payload.exp < now) {
+    if (!Number.isSafeInteger(payload.candidateId) || payload.candidateId <= 0
+      || !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp)
+      || (payload.offerId !== undefined && (!Number.isSafeInteger(payload.offerId) || payload.offerId <= 0))) {
+      return { valid: false, error: 'Invalid offer token payload' };
+    }
+    if (payload.exp <= now) {
       return { valid: false, expired: true, payload, error: 'Offer link has expired' };
     }
 
@@ -90,11 +92,13 @@ export function renderOfferDocumentHtml(offer: {
   startDate: string;
   expirationDate: string;
 }): string {
+  const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Offer Letter - ${offer.candidateName}</title>
+  <title>Offer Letter - ${escapeHtml(offer.candidateName)}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1e293b; line-height: 1.6; padding: 40px; max-width: 800px; margin: 0 auto; }
     .header { border-bottom: 2px solid #0f172a; padding-bottom: 20px; margin-bottom: 30px; display: flex; justify-content: space-between; align-items: center; }
@@ -113,23 +117,19 @@ export function renderOfferDocumentHtml(offer: {
   </div>
 
   <h2>Formal Offer of Employment</h2>
-  <p>Dear <strong>${offer.candidateName}</strong>,</p>
-  <p>We are delighted to extend this formal offer of employment for the position of <strong>${offer.roleTitle}</strong> at VectorHire. Your technical skills and engineering leadership demonstrated throughout our evaluation make you a fantastic fit for our team.</p>
+  <p>Dear <strong>${escapeHtml(offer.candidateName)}</strong>,</p>
+  <p>We are delighted to extend this formal offer of employment for the position of <strong>${escapeHtml(offer.roleTitle)}</strong> at VectorHire.</p>
 
   <div class="highlight-box">
-    <div><strong>Position:</strong> ${offer.roleTitle}</div>
-    <div><strong>Annual Compensation:</strong> <span class="salary">${offer.currency} ${offer.annualSalary.toLocaleString('en-US')}</span> / year</div>
+    <div><strong>Position:</strong> ${escapeHtml(offer.roleTitle)}</div>
+    <div><strong>Annual Compensation:</strong> <span class="salary">${escapeHtml(offer.currency)} ${offer.annualSalary.toLocaleString('en-US')}</span> / year</div>
     <div><strong>Anticipated Start Date:</strong> ${new Date(offer.startDate).toLocaleDateString()}</div>
     <div><strong>Offer Expiration Date:</strong> ${new Date(offer.expirationDate).toLocaleDateString()}</div>
   </div>
 
   <div class="section">
     <h3>Key Terms & Conditions</h3>
-    <ul>
-      <li><strong>Employment Type:</strong> Full-Time Regular</li>
-      <li><strong>Benefits:</strong> Comprehensive Health, Vision, Dental, 401(k) matching, and flexible PTO.</li>
-      <li><strong>Equity / Incentive:</strong> Standard company incentive stock option package as outlined in the formal agreement.</li>
-    </ul>
+    <p>See the separately agreed employment terms for any additional details.</p>
   </div>
 
   <p>To accept this offer, please submit your electronic acceptance via your private VectorHire offer portal prior to the expiration date noted above.</p>
@@ -151,109 +151,8 @@ export interface CreateOfferLetterInput {
   expirationDays?: number;
 }
 
-/**
- * Creates an offer letter, generates secure signed token, stores in Supabase & S3,
- * and updates candidate stage to OFFER_SENT.
- */
-export async function createOfferLetter(input: CreateOfferLetterInput): Promise<OfferLetter> {
-  const currency = input.currency || 'USD';
-  const expirationDays = input.expirationDays || 7;
-  const expirationDate = new Date(Date.now() + expirationDays * 24 * 60 * 60 * 1000).toISOString();
-
-  // Fetch candidate details
-  const { data: candidate, error: candError } = await supabase
-    .from('candidates')
-    .select('id, full_name, email, status, college')
-    .eq('id', input.candidateId)
-    .single();
-
-  if (candError || !candidate) {
-    throw new Error(`Candidate with ID ${input.candidateId} not found`);
-  }
-
-  // Validate state transition to OFFER_SENT
-  const transition = isValidStageTransition(candidate.status, 'OFFER_SENT');
-  if (!transition.valid) {
-    throw new Error(transition.error);
-  }
-
-  // Generate cryptographic token
-  const token = generateOfferToken(candidate.id, undefined, expirationDays);
-
-  // Render offer letter HTML/PDF payload
-  const htmlContent = renderOfferDocumentHtml({
-    candidateName: candidate.full_name,
-    roleTitle: input.roleTitle,
-    annualSalary: input.annualSalary,
-    currency,
-    startDate: input.startDate,
-    expirationDate,
-  });
-
-  // Upload to S3/Storage
-  const s3Key = `offers/candidate_${candidate.id}_offer_${Date.now()}.html`;
-  const uploadResult = await uploadDocument(s3Key, Buffer.from(htmlContent, 'utf-8'), 'text/html');
-
-  // Insert offer_letter record into Supabase
-  const { data: offerRecord, error: insertError } = await supabase
-    .from('offer_letters')
-    .insert({
-      candidate_id: candidate.id,
-      token,
-      role_title: input.roleTitle,
-      annual_salary: input.annualSalary,
-      currency,
-      start_date: input.startDate,
-      expiration_date: expirationDate,
-      status: 'sent',
-      s3_pdf_key: uploadResult.key,
-      s3_pdf_url: uploadResult.url,
-    })
-    .select()
-    .single();
-
-  if (insertError) {
-    console.warn('Could not insert offer_letter table directly (migrating or table fallback):', insertError.message);
-  }
-
-  // Update candidate status to Offer Extended / OFFER_SENT
-  await supabase
-    .from('candidates')
-    .update({ status: 'Offer Extended' })
-    .eq('id', candidate.id);
-
-  // Log timeline audit event
-  await logTimelineEvent(
-    candidate.id,
-    'offer_sent',
-    `Offer letter issued for ${input.roleTitle} at ${currency} ${input.annualSalary.toLocaleString()}`
-  );
-
-  const shareableUrl = `${getAppUrl()}/offer/${token}`;
-
-  // Send candidate email with offer letter link
-  await sendCandidateEmail(candidate.id, 'offer', candidate.email, candidate.full_name, {
-    roleTitle: input.roleTitle,
-    salary: `${currency} ${input.annualSalary.toLocaleString()}`,
-    offerUrl: shareableUrl,
-  });
-
-  return {
-    id: offerRecord?.id ?? Date.now(),
-    created_at: new Date().toISOString(),
-    candidate_id: candidate.id,
-    token,
-    role_title: input.roleTitle,
-    annual_salary: input.annualSalary,
-    currency,
-    start_date: input.startDate,
-    expiration_date: expirationDate,
-    status: 'sent',
-    s3_pdf_key: uploadResult.key,
-    s3_pdf_url: uploadResult.url,
-    shareable_url: shareableUrl,
-    candidates: candidate,
-  };
+export async function createOfferLetter(_input: CreateOfferLetterInput): Promise<OfferLetter> {
+  throw new Error(OFFER_ISSUANCE_RESTRICTED);
 }
 
 /**
@@ -265,66 +164,34 @@ export async function getOfferByToken(token: string): Promise<{
   downloadUrl: string;
 }> {
   const verification = verifyOfferToken(token);
-  if (!verification.valid && !verification.expired) {
+  const { payload } = verification;
+  if (!payload || (!verification.valid && !verification.expired)) {
     throw new Error(verification.error || 'Invalid offer token');
   }
 
   // Query database for offer
   const { data: offer, error } = await supabase
     .from('offer_letters')
-    .select('*, candidates(full_name, email, college)')
+    .select('id, created_at, candidate_id, token, role_title, annual_salary, currency, start_date, expiration_date, status, candidates(full_name)')
     .eq('token', token)
     .single();
 
-  if (error || !offer) {
-    // If table record not yet present, extract from token payload
-    if (verification.payload?.candidateId) {
-      const { data: cand } = await supabase
-        .from('candidates')
-        .select('full_name, email, college')
-        .eq('id', verification.payload.candidateId)
-        .single();
-
-      return {
-        offer: {
-          id: 1,
-          created_at: new Date().toISOString(),
-          candidate_id: verification.payload.candidateId,
-          token,
-          role_title: 'Senior Software Engineer',
-          annual_salary: 165000,
-          currency: 'USD',
-          start_date: new Date(Date.now() + 14 * 86400000).toISOString(),
-          expiration_date: new Date(verification.payload.exp * 1000).toISOString(),
-          status: verification.expired ? 'expired' : 'sent',
-          shareable_url: `${getAppUrl()}/offer/${token}`,
-          candidates: cand,
-        },
-        isExpired: !!verification.expired,
-        downloadUrl: `${getAppUrl()}/api/offers/${token}/pdf`,
-      };
-    }
+  if (error || !offer || offer.candidate_id !== payload.candidateId
+    || (payload.offerId !== undefined && offer.id !== payload.offerId)) {
     throw new Error('Offer letter not found');
   }
-
-  const isExpired = verification.expired || new Date(offer.expiration_date).getTime() < Date.now();
-  let downloadUrl = offer.s3_pdf_url || '';
-
-  if (offer.s3_pdf_key) {
-    const freshUrl = await getPresignedDownloadUrl(offer.s3_pdf_key);
-    if (freshUrl) downloadUrl = freshUrl;
-  }
-  if (!downloadUrl) {
-    downloadUrl = `${getAppUrl()}/api/offers/${token}/pdf`;
-  }
+  const expiresAt = Date.parse(offer.expiration_date);
+  if (!Number.isFinite(expiresAt)) throw new Error('Offer expiration is unavailable.');
+  const isExpired = offer.status === 'expired' || !!verification.expired || expiresAt <= Date.now();
 
   return {
     offer: {
       ...offer,
+      candidates: Array.isArray(offer.candidates) ? offer.candidates[0] ?? null : offer.candidates,
       shareable_url: `${getAppUrl()}/offer/${token}`,
     },
     isExpired,
-    downloadUrl,
+    downloadUrl: isExpired ? '' : `${getAppUrl()}/api/offers/${token}/pdf`,
   };
 }
 
@@ -335,87 +202,31 @@ export async function respondToOffer(
   token: string,
   action: 'accept' | 'decline',
   reason?: string
-): Promise<{ status: OfferStatus; candidateStatus: string }> {
-  const verification = verifyOfferToken(token);
-  if (!verification.valid) {
-    throw new Error(verification.error || 'Invalid or expired offer token');
-  }
-
-  const { data: offer, error } = await supabase
-    .from('offer_letters')
-    .select('*, candidates(id, status, full_name)')
-    .eq('token', token)
-    .single();
-
-  const candidateId = offer?.candidate_id ?? verification.payload?.candidateId;
-  if (!candidateId) {
-    throw new Error('Associated candidate not found');
-  }
-
-  if (offer?.status === 'accepted') {
-    throw new Error('Offer has already been accepted');
-  }
-  if (offer?.status === 'declined') {
-    throw new Error('Offer has already been declined');
-  }
+): Promise<{ status: OfferStatus }> {
+  const { offer, isExpired } = await getOfferByToken(token);
+  if (isExpired || offer.status !== 'sent') throw new Error('This offer is no longer open for a response.');
 
   const now = new Date().toISOString();
+  const status = action === 'accept' ? 'accepted' : 'declined';
+  const { error, data } = await supabase
+    .from('offer_letters')
+    .update({
+      status,
+      responded_at: now,
+      ...(action === 'decline' ? { decline_reason: reason ?? null } : {}),
+    })
+    .eq('id', offer.id)
+    .eq('token', token)
+    .eq('status', 'sent')
+    .gt('expiration_date', now)
+    .select('id, status')
+    .single();
 
-  if (action === 'accept') {
-    // Validate state transition to HIRED
-    const currentStatus = offer?.candidates?.status || 'Offer Extended';
-    const transition = isValidStageTransition(currentStatus, 'HIRED');
-    if (!transition.valid) {
-      throw new Error(transition.error);
-    }
-
-    // Update offer_letters table
-    await supabase
-      .from('offer_letters')
-      .update({ status: 'accepted', responded_at: now })
-      .eq('token', token);
-
-    // Update candidate status to Hired
-    await supabase
-      .from('candidates')
-      .update({ status: 'Hired' })
-      .eq('id', candidateId);
-
-    // Log timeline and audit
-    await logTimelineEvent(
-      candidateId,
-      'offer_accepted',
-      `Candidate accepted formal offer for ${offer?.role_title || 'Position'}`
-    );
-
-    return { status: 'accepted', candidateStatus: 'Hired' };
-  } else {
-    // Validate state transition to REJECTED
-    const currentStatus = offer?.candidates?.status || 'Offer Extended';
-    const transition = isValidStageTransition(currentStatus, 'REJECTED');
-    if (!transition.valid) {
-      throw new Error(transition.error);
-    }
-
-    // Update offer_letters table
-    await supabase
-      .from('offer_letters')
-      .update({ status: 'declined', decline_reason: reason || null, responded_at: now })
-      .eq('token', token);
-
-    // Update candidate status to Rejected
-    await supabase
-      .from('candidates')
-      .update({ status: 'Rejected' })
-      .eq('id', candidateId);
-
-    // Log timeline and audit
-    await logTimelineEvent(
-      candidateId,
-      'offer_declined',
-      `Candidate declined offer: ${reason || 'No reason specified'}`
-    );
-
-    return { status: 'declined', candidateStatus: 'Rejected' };
+  if (error || !data || data.id !== offer.id || data.status !== status) {
+    throw new Error('Offer response could not be confirmed. Reload the offer before trying again.');
   }
+
+  // Candidate workflow changes require a separate confirmed recruiter action.
+  await logTimelineEvent(offer.candidate_id, `offer_${status}`, `Offer response recorded: ${status}.`);
+  return { status };
 }

@@ -1,3 +1,4 @@
+import { verifyServerAuth } from '@/lib/auth/server-auth';
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase/client';
 import { runHiringCommittee } from '@/lib/services/hiring-committee';
@@ -26,6 +27,9 @@ function isValidCandidateInput(body: unknown): body is CandidateEvaluationInput 
 }
 
 export async function POST(req: Request) {
+  const auth = await verifyServerAuth(req);
+  if (!auth.authorized) return auth.response ?? NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+
   try {
     const body = (await req.json()) as unknown;
 
@@ -34,19 +38,6 @@ export async function POST(req: Request) {
     }
 
     const force = (body as Record<string, unknown>).force === true;
-
-    // Cache: check if already evaluated
-    if (body.candidate_id && !force) {
-      const { data: cached } = await supabase
-        .from('candidates')
-        .select('ai_evaluation')
-        .eq('id', body.candidate_id)
-        .single();
-
-      if (cached?.ai_evaluation) {
-        return NextResponse.json(cached.ai_evaluation);
-      }
-    }
 
     let candidateRecord: any = null;
     if (body.candidate_id) {
@@ -62,12 +53,16 @@ export async function POST(req: Request) {
       }
     }
 
+    if (body.candidate_id && !candidateRecord) {
+      return NextResponse.json({ error: 'Candidate evidence is unavailable.' }, { status: 404 });
+    }
+
     const result = await runHiringCommittee({
       candidate_id: body.candidate_id,
       full_name: body.full_name,
       college: body.college ?? candidateRecord?.college ?? 'Unknown',
       cgpa: body.cgpa ?? candidateRecord?.cgpa ?? 0,
-      github: body.github ?? candidateRecord?.github ?? null,
+      github: candidateRecord ? candidateRecord.github : body.github ?? null,
       status: body.status ?? candidateRecord?.status ?? 'Applied',
       resume_text: candidateRecord?.resume_text,
       best_ai_project: candidateRecord?.best_ai_project,

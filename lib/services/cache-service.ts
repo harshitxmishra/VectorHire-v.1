@@ -1,3 +1,4 @@
+import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
 import crypto from 'crypto';
 import { supabase } from '@/lib/supabase/client';
 import { AIEvaluationResult, GitHubIntelligence } from '@/lib/types';
@@ -26,12 +27,15 @@ async function withTimeout<T>(promise: PromiseLike<T>, ms = 1500): Promise<T> {
  * Retrieves cached AI candidate evaluation by content hash.
  * Meets the requirement of sub-5s latency (typically < 30ms).
  */
-export async function getCachedAIEvaluation(contentHash: string): Promise<AIEvaluationResult | null> {
+export async function getCachedAIEvaluation(
+  contentHash: string,
+  accept?: (value: unknown) => boolean,
+): Promise<AIEvaluationResult | null> {
   const now = Date.now();
 
   // 1. In-memory check
   const memHit = memAiCache.get(contentHash);
-  if (memHit && memHit.expiresAt > now) {
+  if (memHit && memHit.expiresAt > now && (!accept || accept(memHit.evaluation))) {
     return { ...memHit.evaluation, cached: true };
   }
 
@@ -47,6 +51,7 @@ export async function getCachedAIEvaluation(contentHash: string): Promise<AIEval
 
     if (!error && data && new Date(data.expires_at).getTime() > now) {
       const evaluation = data.scorecard as AIEvaluationResult;
+      if (accept && !accept(evaluation)) return null;
       memAiCache.set(contentHash, {
         evaluation,
         expiresAt: new Date(data.expires_at).getTime(),
@@ -71,7 +76,10 @@ export async function setCachedAIEvaluation(
   ttlDays = 7
 ): Promise<void> {
   const expiresAt = new Date(Date.now() + ttlDays * 86400000).toISOString();
-  const overallScore = evaluation.overall_score ?? evaluation.score ?? 70;
+  const overallScore = evaluation.overall_score ?? evaluation.score;
+  if (!Number.isFinite(overallScore) || overallScore < 0 || overallScore > 100) {
+    throw new Error('Invalid evaluation score cannot be cached.');
+  }
 
   // 1. Save in memory
   memAiCache.set(contentHash, {
@@ -107,7 +115,8 @@ export async function getCachedGitHubIntelligence(profileHash: string): Promise<
 
   // 1. In-memory check
   const memHit = memGithubCache.get(profileHash);
-  if (memHit && memHit.expiresAt > now) {
+  if (memHit && memHit.expiresAt > now && isCurrentGitHubCollection(memHit.intelligence)
+    && memHit.intelligence.collectionStatus === 'complete') {
     return memHit.intelligence;
   }
 
@@ -122,7 +131,8 @@ export async function getCachedGitHubIntelligence(profileHash: string): Promise<
     );
 
     if (!error && data && new Date(data.expires_at).getTime() > now) {
-      const intel = data.intelligence as GitHubIntelligence;
+      const intel: unknown = data.intelligence;
+      if (!isCurrentGitHubCollection(intel) || intel.collectionStatus !== 'complete') return null;
       memGithubCache.set(profileHash, {
         intelligence: intel,
         expiresAt: new Date(data.expires_at).getTime(),
@@ -145,6 +155,7 @@ export async function setCachedGitHubIntelligence(
   intelligence: GitHubIntelligence,
   ttlDays = 7
 ): Promise<void> {
+  if (!isCurrentGitHubCollection(intelligence) || intelligence.collectionStatus !== 'complete') return;
   const expiresAt = new Date(Date.now() + ttlDays * 86400000).toISOString();
 
   // 1. Save in memory

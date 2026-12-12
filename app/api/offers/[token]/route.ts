@@ -12,7 +12,7 @@ export async function GET(
     }
 
     const result = await getOfferByToken(token);
-    return NextResponse.json(result);
+    return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to retrieve offer';
     return NextResponse.json({ error: message }, { status: 404 });

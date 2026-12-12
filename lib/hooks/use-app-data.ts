@@ -1,5 +1,7 @@
 'use client';
 
+import { averageValidatedCandidateScore, validatedCandidateScore } from '@/lib/utils/scoring';
+
 import { useCallback, useEffect, useState } from 'react';
 import type {
   Candidate,
@@ -30,7 +32,7 @@ const EMPTY_DATA: AppData = {
     totalCandidates: 0,
     shortlisted: 0,
     pendingReview: 0,
-    averageAIScore: 0,
+    averageAIScore: null,
     topCollege: '—',
     highScorers: 0,
     assessmentsPending: 0,
@@ -55,10 +57,8 @@ function computeKPIs(candidates: Candidate[], interviews: Interview[]): KPIData 
     const s = (c.status || '').toLowerCase();
     return s === 'applied' || s === 'pending' || s === 'reviewing';
   }).length;
-  const averageAIScore = totalCandidates
-    ? Math.round(candidates.reduce((sum, c) => sum + (c.ai_score ?? 0), 0) / totalCandidates)
-    : 0;
-  const highScorers = candidates.filter((c) => (c.ai_score ?? 0) >= 80).length;
+  const averageAIScore = averageValidatedCandidateScore(candidates);
+  const highScorers = candidates.filter((c) => (validatedCandidateScore(c) ?? -1) >= 80).length;
 
   const collegeCounts: Record<string, number> = {};
   candidates.forEach((c) => {
@@ -112,9 +112,7 @@ function computeCollegeGroups(candidates: Candidate[]): CollegeGroup[] {
       college,
       totalCandidates: group.length,
       shortlistedCount: group.filter((c) => isStatus(c, 'shortlisted')).length,
-      averageAIScore: Math.round(
-        group.reduce((sum, c) => sum + (c.ai_score ?? 0), 0) / group.length
-      ),
+      averageAIScore: averageValidatedCandidateScore(group),
     }))
     .sort((a, b) => b.totalCandidates - a.totalCandidates);
 }
@@ -129,7 +127,7 @@ function computeScoreBuckets(candidates: Candidate[]): ScoreBucket[] {
 
   return buckets.map(({ label, min, max }) => ({
     label,
-    count: candidates.filter((c) => (c.ai_score ?? 0) >= min && (c.ai_score ?? 0) <= max).length,
+    count: candidates.filter((c) => (validatedCandidateScore(c) ?? -1) >= min && (validatedCandidateScore(c) ?? -1) <= max).length,
   }));
 }
 
