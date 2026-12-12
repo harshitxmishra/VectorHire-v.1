@@ -61,33 +61,42 @@ export class StorageService {
           })
         );
 
+      } catch {
+        throw new Error('Private document storage is unavailable.');
+      }
+      try {
         const url = await getSignedUrl(
           this.s3Client,
           new GetObjectCommand({ Bucket: this.bucketName, Key: key }),
-          { expiresIn: 3600 }
+          { expiresIn: 900 }
         );
-
         return { key, url, provider: 's3' };
       } catch {
+        try { await this.s3Client.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key: key })); }
+        catch { throw new Error('Private document cleanup failed.'); }
         throw new Error('Private document storage is unavailable.');
       }
     }
 
     // 2. Fallback: Supabase Storage
+    const storage = supabase.storage.from('documents');
+    let uploaded = false;
     try {
-      const { data, error } = await supabase.storage
-        .from('documents')
-        .upload(key, buffer, { contentType, upsert: true });
-
-      if (!error && data) {
-        const { data: signed, error: signingError } = await supabase.storage.from('documents').createSignedUrl(key, 900);
-        if (!signingError && signed?.signedUrl) return { key, url: signed.signedUrl, provider: 'supabase' };
-        await supabase.storage.from('documents').remove([key]).catch(() => undefined);
-      }
+      const { data, error } = await storage.upload(key, buffer, { contentType, upsert: true });
+      if (error || !data) throw new Error();
+      uploaded = true;
+      const { data: signed, error: signingError } = await storage.createSignedUrl(key, 900);
+      if (!signingError && signed?.signedUrl) return { key, url: signed.signedUrl, provider: 'supabase' };
     } catch {
-      // No public or inline fallback for candidate documents.
+      if (!uploaded) throw new Error('Private document storage is unavailable.');
     }
 
+    try {
+      const { error } = await storage.remove([key]);
+      if (error) throw new Error();
+    } catch {
+      throw new Error('Private document cleanup failed.');
+    }
     throw new Error('Private document storage is unavailable.');
   }
 
@@ -98,7 +107,7 @@ export class StorageService {
         return await getSignedUrl(
           this.s3Client,
           new GetObjectCommand({ Bucket: this.bucketName, Key: key }),
-          { expiresIn: expiresInSeconds }
+          { expiresIn: Math.min(expiresInSeconds, 900) }
         );
       } catch {
         throw new Error('Private document link is unavailable.');

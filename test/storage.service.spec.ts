@@ -56,6 +56,10 @@ describe('Document storage authorization boundary', () => {
     createSignedUrl.mockResolvedValueOnce({ data: null, error: { message: 'sign failed' } });
     await expect(uploadDocument('fixture.pdf', Buffer.from('%PDF-synthetic'))).rejects.toThrow('Private document storage is unavailable');
     expect(remove).toHaveBeenCalledWith(['fixture.pdf']);
+
+    createSignedUrl.mockRejectedValueOnce(new Error('signing unavailable'));
+    remove.mockRejectedValueOnce(new Error('cleanup unavailable'));
+    await expect(uploadDocument('fixture.pdf', Buffer.from('%PDF-synthetic'))).rejects.toThrow('Private document cleanup failed');
   });
 
   it('surfaces cleanup failure instead of reporting false deletion success', async () => {

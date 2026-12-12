@@ -61,34 +61,43 @@ export async function uploadDocument(
         })
       );
 
+    } catch {
+      throw new Error('Private document storage is unavailable.');
+    }
+    try {
       const downloadUrl = await getSignedUrl(
         s3,
         new GetObjectCommand({ Bucket: bucket, Key: key }),
         { expiresIn: 900 }
       );
-
       return { key, url: downloadUrl, provider: 's3' };
     } catch {
+      try { await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })); }
+      catch { throw new Error('Private document cleanup failed.'); }
       throw new Error('Private document storage is unavailable.');
     }
   }
 
   // 2. Fallback: Supabase Storage
+  const storage = supabase.storage.from('documents');
+  let uploaded = false;
   try {
     const buffer = Buffer.isBuffer(body) ? body : Buffer.from(body);
-    const { data, error } = await supabase.storage
-      .from('documents')
-      .upload(key, buffer, { contentType, upsert: true });
-
-    if (!error && data) {
-      const { data: signed, error: signingError } = await supabase.storage.from('documents').createSignedUrl(key, 900);
-      if (!signingError && signed?.signedUrl) return { key, url: signed.signedUrl, provider: 'supabase' };
-      await supabase.storage.from('documents').remove([key]).catch(() => undefined);
-    }
+    const { data, error } = await storage.upload(key, buffer, { contentType, upsert: true });
+    if (error || !data) throw new Error();
+    uploaded = true;
+    const { data: signed, error: signingError } = await storage.createSignedUrl(key, 900);
+    if (!signingError && signed?.signedUrl) return { key, url: signed.signedUrl, provider: 'supabase' };
   } catch {
-    // Return a failure instead of exposing bytes through a public URL or data URI.
+    if (!uploaded) throw new Error('Private document storage is unavailable.');
   }
 
+  try {
+    const { error } = await storage.remove([key]);
+    if (error) throw new Error();
+  } catch {
+    throw new Error('Private document cleanup failed.');
+  }
   throw new Error('Private document storage is unavailable.');
 }
 
@@ -102,7 +111,7 @@ export async function getPresignedDownloadUrl(key: string, expiresIn = 3600): Pr
       return await getSignedUrl(
         s3,
         new GetObjectCommand({ Bucket: bucket, Key: key }),
-        { expiresIn }
+        { expiresIn: Math.min(expiresIn, 900) }
       );
     } catch {
       throw new Error('Private document link is unavailable.');

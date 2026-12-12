@@ -40,6 +40,16 @@ it('fails closed if private storage or link signing fails', async () => {
   expect(remove).toHaveBeenCalledWith(['fixture.pdf']);
 });
 
+it('surfaces failed rollback when signing throws after upload', async () => {
+  vi.mocked(supabase.storage.from).mockReturnValue({
+    upload: vi.fn().mockResolvedValue({ data: { path: 'fixture.pdf' }, error: null }),
+    createSignedUrl: vi.fn().mockRejectedValue(new Error('signing unavailable')),
+    remove: vi.fn().mockResolvedValue({ error: { message: 'cleanup unavailable' } }),
+  } as never);
+  await expect(new StorageService().uploadDocument('fixture.pdf', Buffer.from('%PDF-synthetic')))
+    .rejects.toThrow('Private document cleanup failed');
+});
+
 it('reports deletion errors so a cleanup worker can retry', async () => {
   vi.mocked(supabase.storage.from).mockReturnValue({
     remove: vi.fn().mockResolvedValue({ error: { message: 'remove failed' } }),
