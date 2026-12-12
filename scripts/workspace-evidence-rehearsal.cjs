@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { randomUUID, createHash } = require('node:crypto');
 
 async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB, files, migration, extensionsSchema }) {
   if (extensionsSchema) {
@@ -28,12 +29,15 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
   await apply('_evidence_embedding_lifecycle.sql');
   await apply('_evidence_embedding_preflight.sql');
   await apply('_evidence_resume_authorization.sql');
+  await apply('_evidence_ingestion_and_attachment_lifecycle.sql');
+  await apply('_recover_abandoned_document_uploads.sql');
   assert.deepEqual((await db.query("select model,embedding::text as vector from workspace_internal.evidence_embeddings where workspace_id=$1", [workspaceA])).rows,
     [{ model: 'fixture-hash-768-v1', vector }]);
 
   const json = async (statement, values = []) => (await db.query(statement, values)).rows[0].result;
   const asA = (action) => role('authenticated', userA, workspaceA, action);
   const asB = (action) => role('authenticated', userB, workspaceB, action);
+  const asWorker = (action) => role('service_role', null, null, action);
   const quotes = {
     complete: 'Implemented PostgreSQL transaction isolation.',
     partial: 'Documented PostgreSQL transaction behavior.',
@@ -99,6 +103,7 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
   });
 
   let evaluation;
+  let publicRubric;
   let first;
   const beforeStatus = await json('select status as result from public.candidates where id=1');
   await asA(async () => {
@@ -120,7 +125,7 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
       new Set([first.chunk_ids[0], partial.chunk_ids[0]]));
     await assert.rejects(dossier(2), { code: 'P0002' });
 
-    const publicRubric = await rubricRpc(1, criteria);
+    publicRubric = await rubricRpc(1, criteria);
     assert.deepEqual(await rubricRpc(1, criteria), publicRubric);
     const missing = await record(publicRubric.id, [], []);
     assert.equal(missing.state, 'pending_review');
@@ -206,7 +211,128 @@ async function rehearseEvidence({ db, role, userA, userB, workspaceA, workspaceB
   await asB(async () => assert.deepEqual((await semantic(2, model1, v2)).map((hit) => hit.id), sharedB.chunk_ids));
   await db.query("update public.workspace_memberships set role='recruiter' where workspace_id=$1 and user_id=$2", [workspaceB, userB]);
   await asB(async () => assert.rejects(invalidate(sharedB.chunk_ids[0], model1), { code: '42501' }));
-  console.log('Phase E SQL passed: grants, isolation, evidence versions, citation and review integrity, and embedding lifecycle.');
+
+  const jobJson = (statement, params = []) => json(statement, params);
+  const ingestionRequest = randomUUID();
+  const repositorySource = {
+    sourceType: 'source_code', owner: 'example', repository: 'repo', commitSha: 'a'.repeat(40),
+    path: 'src/index.ts', firstLine: 1,
+  };
+  let ingestionJob;
+  await asA(async () => {
+    ingestionJob = await jobJson('select public.enqueue_evidence_ingestion_v1($1,1,null,$2::jsonb) as result',
+      [ingestionRequest, JSON.stringify(repositorySource)]);
+    assert.equal(ingestionJob.kind, 'evidence_ingestion');
+    assert.equal(ingestionJob.state, 'queued');
+    assert.equal((await jobJson('select public.enqueue_evidence_ingestion_v1($1,1,null,$2::jsonb) as result',
+      [ingestionRequest, JSON.stringify(repositorySource)])).id, ingestionJob.id);
+    await assert.rejects(jobJson('select public.enqueue_evidence_ingestion_v1($1,1,null,$2::jsonb) as result',
+      [ingestionRequest, JSON.stringify({ ...repositorySource, path: 'src/other.ts' })]), { code: '23505' });
+    await assert.rejects(jobJson('select public.enqueue_evidence_ingestion_v1($1,2,null,$2::jsonb) as result',
+      [randomUUID(), JSON.stringify(repositorySource)]), { code: '42501' });
+  });
+  let ingestionLease;
+  let ingestionPayload;
+  await asWorker(async () => {
+    ingestionLease = await jobJson("select public.claim_async_job_v1('evidence_ingestion') as result");
+    assert.equal(ingestionLease.id, ingestionJob.id);
+    ingestionPayload = await jobJson('select public.load_evidence_ingestion_v1($1,$2) as result',
+      [ingestionLease.id, ingestionLease.lease]);
+    assert.deepEqual(ingestionPayload.input.source, repositorySource);
+  });
+  const workerBody = 'Implemented safe evidence ingestion and revision-aware jobs.';
+  const workerDigest = createHash('sha256').update(workerBody).digest('hex');
+  await asWorker(async () => {
+    assert.deepEqual(await jobJson('select public.missing_evidence_job_embeddings_v1($1,$2,$3::jsonb) as result',
+      [ingestionLease.id, ingestionLease.lease, JSON.stringify([workerDigest])]), [workerDigest]);
+    const completed = await jobJson(
+      'select public.complete_evidence_ingestion_v1($1,$2,$3,$4,now(),now()+interval \'30 days\',$5::jsonb,$6) as result',
+      [ingestionLease.id, ingestionLease.lease,
+        'https://github.com/example/repo/blob/' + repositorySource.commitSha + '/' + repositorySource.path,
+        repositorySource.commitSha, JSON.stringify([{ chunk_index: 0, locator: 'src/index.ts:L1-L1', body: workerBody, embedding: v1 }]),
+        'minilm-l6-v2-offline-v1']);
+    assert.equal(completed.created, true);
+  });
+  await asA(async () => {
+    const status = await jobJson('select public.get_async_job_v1($1) as result', [ingestionJob.id]);
+    assert.equal(status.state, 'succeeded');
+    assert.equal(status.result.created, true);
+    assert((await dossier(1)).some((hit) => hit.source_revision === repositorySource.commitSha));
+  });
+
+  const invalidIngestionRequest = randomUUID();
+  let invalidIngestionJob;
+  await asA(async () => {
+    invalidIngestionJob = await jobJson('select public.enqueue_evidence_ingestion_v1($1,1,null,$2::jsonb) as result',
+      [invalidIngestionRequest, JSON.stringify(repositorySource)]);
+  });
+  await asWorker(async () => {
+    const lease = await jobJson("select public.claim_async_job_v1('evidence_ingestion') as result");
+    assert.equal(lease.id, invalidIngestionJob.id);
+    await jobJson('select public.load_evidence_ingestion_v1($1,$2) as result', [lease.id, lease.lease]);
+    await jobJson('select public.fail_evidence_ingestion_v1($1,$2,$3,false) as result',
+      [lease.id, lease.lease, 'invalid_source']);
+  });
+  await asA(async () => {
+    const status = await jobJson('select public.get_async_job_v1($1) as result', [invalidIngestionJob.id]);
+    assert.equal(status.state, 'failed');
+    assert.equal(status.failureCode, 'invalid_source');
+  });
+
+  const documentId = randomUUID();
+  const documentDigest = 'b'.repeat(64);
+  await asA(async () => {
+    assert.deepEqual(await jobJson('select public.reserve_candidate_document_v1(1,$1,\'resume\',32,$2) as result',
+      [documentId, documentDigest]), { id: documentId, state: 'uploading' });
+    assert.equal(await jobJson('select public.complete_candidate_document_upload_v1($1) as result', [documentId]), true);
+    const sourceKey = 'document:' + documentId;
+    const attached = await ingest({ key: sourceKey, sourceRef: sourceKey, sourceType: 'resume', revision: 'sha256:' + documentDigest,
+      body: 'This synthetic resume confirms PostgreSQL ingestion work.' });
+    const priorEvaluation = await record(publicRubric.id, attached.chunk_ids, [citation(attached, 'This synthetic resume confirms PostgreSQL ingestion work.')]);
+    assert.equal((await read(priorEvaluation.id)).current, true);
+    const revoked = await jobJson('select public.revoke_candidate_document_v1(1,$1) as result', [documentId]);
+    assert.equal(revoked.state, 'cleanup_pending');
+    assert.equal(revoked.cleanupRequired, true);
+    assert(!(await dossier(1)).some((hit) => hit.source_ref === sourceKey));
+    assert.equal((await read(priorEvaluation.id)).current, false);
+    await assert.rejects(review(priorEvaluation.id), { code: '40001' });
+    await assert.rejects(jobJson('select public.t2c_authorize_document_link_v1(1,$1) as result', [documentId]), { code: 'P0002' });
+    assert(!(await jobJson('select public.t2c_candidate_documents_v1(1,null) as result')).rows.some((row) => row.id === documentId));
+  });
+  let cleanupLease;
+  let cleanupJob;
+  await asWorker(async () => {
+    cleanupLease = await jobJson("select public.claim_async_job_v1('document_cleanup') as result");
+    cleanupJob = await jobJson('select public.load_document_cleanup_v1($1,$2) as result', [cleanupLease.id, cleanupLease.lease]);
+    assert.equal(cleanupJob.documentId, documentId);
+    assert.equal(cleanupJob.storageKey, workspaceA + '/candidates/1/' + documentId);
+  });
+  await db.query("update workspace_internal.async_jobs set lease_until=clock_timestamp()-interval '1 second' where id=$1", [cleanupLease.id]);
+  await asWorker(async () => {
+    const recovered = await jobJson("select public.claim_async_job_v1('document_cleanup') as result");
+    assert.equal(recovered.id, cleanupLease.id);
+    assert.notEqual(recovered.lease, cleanupLease.lease);
+    await assert.rejects(jobJson('select public.complete_document_cleanup_v1($1,$2) as result', [cleanupLease.id, cleanupLease.lease]), { code: '42501' });
+    assert.equal((await jobJson('select public.complete_document_cleanup_v1($1,$2) as result', [recovered.id, recovered.lease])).state, 'succeeded');
+  });
+  assert.equal((await db.query('select storage_state from workspace_internal.candidate_documents where id=$1', [documentId])).rows[0].storage_state, 'deleted');
+
+  const abandoned = randomUUID();
+  const activeUpload = randomUUID();
+  await asA(async () => {
+    for (const id of [abandoned, activeUpload]) {
+      await jobJson("select public.reserve_candidate_document_v1(1,$1,'resume',32,$2) as result", [id, documentDigest]);
+    }
+    await assert.rejects(jobJson('select public.recover_abandoned_document_uploads_v1(20) as result'), { code: '42501' });
+  });
+  await db.query("update workspace_internal.candidate_documents set created_at=now()-interval '2 hours' where id=$1", [abandoned]);
+  await asWorker(async () => {
+    assert.equal(await jobJson('select public.recover_abandoned_document_uploads_v1(20) as result'), 1);
+    assert.equal(await jobJson('select public.recover_abandoned_document_uploads_v1(20) as result'), 0);
+  });
+  assert.equal((await db.query('select storage_state from workspace_internal.candidate_documents where id=$1', [abandoned])).rows[0].storage_state, 'cleanup_pending');
+  assert.equal((await db.query('select storage_state from workspace_internal.candidate_documents where id=$1', [activeUpload])).rows[0].storage_state, 'uploading');
+  console.log('Phase E SQL passed: grants, isolation, versions, citations, embedding lifecycle, durable leases, attachment revocation and abandoned upload recovery.');
 }
 
 module.exports = { rehearseEvidence };

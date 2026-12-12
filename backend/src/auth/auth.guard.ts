@@ -1,10 +1,11 @@
 import {
   CanActivate, ConflictException, ExecutionContext, HttpException, Inject, Injectable, ServiceUnavailableException,
 } from '@nestjs/common';
+import { scopedOperationsAvailable } from '@/lib/workspaces/scoped-runtime';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { WORKSPACE_HEADER, type WorkspaceAccess, isScopedRecruitmentRoute, requiresWorkspaceMutationBearer, workspacePermissionForRequest, type WorkspaceMembership } from '@/lib/workspaces/access';
-import { legacyHttpOperationsAvailable, legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
+import { legacyHttpOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 import { authorizeWorkspace, readSessionToken, readWorkspaceSelection } from '@/lib/workspaces/server-access';
 import { IS_PUBLIC_KEY } from '../common/decorators/public.decorator';
 
@@ -38,7 +39,7 @@ export class SupabaseAuthGuard implements CanActivate {
       if (result.status === 409 && result.workspaces) throw new WorkspaceSelectionRequired(result.workspaces);
       throw new HttpException(result.message, result.status);
     }
-    const allowed = isScopedRecruitmentRoute(request.path) ? legacyOperationsAvailable() : legacyHttpOperationsAvailable();
+    const allowed = isScopedRecruitmentRoute(request.path) ? scopedOperationsAvailable() : legacyHttpOperationsAvailable();
     if (!this.reflector.getAllAndOverride<boolean>(WORKSPACE_CONTEXT_ROUTE, targets) && !allowed) {
       throw new ServiceUnavailableException('Recruiting operations are restricted pending workspace data scoping.');
     }

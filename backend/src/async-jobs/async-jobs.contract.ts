@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const ASYNC_JOB_KINDS = ['dataset_import', 'assessment', 'outreach', 'calendar', 'offer'] as const;
+export const ASYNC_JOB_KINDS = ['dataset_import', 'assessment', 'outreach', 'calendar', 'offer', 'evidence_ingestion', 'document_cleanup'] as const;
 export const ASYNC_JOB_STATES = [
   'queued', 'leased', 'dispatching', 'needs_reconciliation', 'provider_accepted', 'succeeded', 'failed', 'cancelled',
 ] as const;
@@ -33,13 +33,21 @@ export const asyncJobStatus = z.strictObject({
   failureCode: z.enum([
     'approval_unavailable', 'authorization_revoked', 'dataset_rejected', 'dispatch_interrupted',
     'provider_outcome_unknown', 'provider_rejected', 'retry_budget_exhausted', 'temporary_database_error',
+    'source_unavailable', 'embedding_unavailable', 'invalid_source', 'document_revoked',
   ]).nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
-  result: z.strictObject({
-    datasetId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    totalCandidates: z.number().int().min(1).max(500),
-  }).nullable(),
+  result: z.union([
+    z.strictObject({
+      datasetId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      totalCandidates: z.number().int().min(1).max(500),
+    }),
+    z.strictObject({
+      source_id: z.uuid(), version_id: z.uuid(), chunk_ids: z.array(z.uuid()).min(1).max(32),
+      created: z.boolean(), current: z.boolean(),
+    }),
+    z.strictObject({ deleted: z.literal(true) }),
+  ]).nullable(),
 });
 
 export type DatasetJobRequest = z.infer<typeof datasetJobRequest>;

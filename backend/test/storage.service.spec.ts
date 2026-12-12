@@ -3,6 +3,7 @@ import { StorageService } from '../src/storage/storage.service';
 import { supabase } from '@/lib/supabase/client';
 
 vi.mock('@/lib/supabase/client', () => ({ supabase: { storage: { from: vi.fn() } } }));
+vi.mock('@/lib/supabase/local-private-client', () => ({ localPrivateClient: () => ({ client: supabase }) }));
 
 beforeEach(() => {
   vi.stubEnv('NODE_ENV', 'development');
@@ -55,4 +56,17 @@ it('reports deletion errors so a cleanup worker can retry', async () => {
     remove: vi.fn().mockResolvedValue({ error: { message: 'remove failed' } }),
   } as never);
   await expect(new StorageService().deleteDocument('fixture.pdf')).rejects.toThrow('Private document cleanup failed');
+});
+
+it('stores tenant-scoped documents without public URLs and removes only canonical tenant keys', async () => {
+  const key = '123e4567-e89b-42d3-a456-426614174000/candidates/12/123e4567-e89b-42d3-a456-426614174001';
+  const upload = vi.fn().mockResolvedValue({ data: { path: key }, error: null });
+  const remove = vi.fn().mockResolvedValue({ error: null });
+  vi.mocked(supabase.storage.from).mockReturnValue({ upload, remove } as never);
+  const service = new StorageService();
+  await expect(service.storePrivateSupabaseDocument(key, Buffer.from('%PDF-fixture'))).resolves.toBeUndefined();
+  await expect(service.deletePrivateSupabaseDocument(key)).resolves.toBeUndefined();
+  expect(upload).toHaveBeenCalledWith(key, expect.any(Buffer), { contentType: 'application/pdf', upsert: false });
+  expect(remove).toHaveBeenCalledWith([key]);
+  await expect(service.deletePrivateSupabaseDocument('other-workspace/candidates/12/file.pdf')).rejects.toThrow('Invalid private document key');
 });

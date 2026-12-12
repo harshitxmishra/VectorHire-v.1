@@ -11,6 +11,7 @@ on:
     branches:
       - main
       - master
+      - integration/vectorhire
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

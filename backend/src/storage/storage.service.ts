@@ -1,3 +1,4 @@
+import { localPrivateClient } from '@/lib/supabase/local-private-client';
 import { legacyOperationsAvailable } from '@/lib/workspaces/legacy-operations';
 import { Injectable, Logger } from '@nestjs/common';
 import {
@@ -39,6 +40,31 @@ export class StorageService {
 
   isConfigured(): boolean {
     return !!(this.s3Client && process.env.AWS_S3_BUCKET_NAME);
+  }
+
+  async storePrivateSupabaseDocument(key: string, body: Buffer, contentType = 'application/pdf'): Promise<void> {
+    const { client } = localPrivateClient();
+    if (!/^[0-9a-f-]{36}\/candidates\/[1-9][0-9]{0,15}\/[0-9a-f-]{36}$/.test(key)) throw new Error('Invalid private document key.');
+    // The tenant document signer currently resolves only the private Supabase bucket.
+    // Fail closed if an unrelated S3 upload configuration is enabled.
+    if (this.isConfigured()) throw new Error('Private document storage provider is not supported for this route.');
+    try {
+      const { data, error } = await client.storage.from('documents').upload(key, body, { contentType, upsert: false });
+      if (error || !data) throw new Error();
+    } catch {
+      throw new Error('Private document storage is unavailable.');
+    }
+  }
+
+  async deletePrivateSupabaseDocument(key: string): Promise<void> {
+    const { client } = localPrivateClient();
+    if (!/^[0-9a-f-]{36}\/candidates\/[1-9][0-9]{0,15}\/[0-9a-f-]{36}$/.test(key)) throw new Error('Invalid private document key.');
+    try {
+      const { error } = await client.storage.from('documents').remove([key]);
+      if (error) throw new Error();
+    } catch {
+      throw new Error('Private document cleanup failed.');
+    }
   }
 
   async uploadDocument(

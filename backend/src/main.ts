@@ -12,6 +12,7 @@ import helmet from 'helmet';
 import * as express from 'express';
 import { AppModule } from './app.module';
 import { setupProcessSafety } from './common/process/process-safety';
+import { hybridStagingAvailable } from '@/lib/workspaces/scoped-runtime';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
@@ -83,7 +84,8 @@ async function bootstrap() {
   });
 
   const port = process.env.BACKEND_PORT || process.env.PORT || 4000;
-  await app.listen(port);
+  if (hybridStagingAvailable()) await app.listen(port, '127.0.0.1');
+  else await app.listen(port);
   logger.log(`VectorHire NestJS Backend is running on: http://localhost:${port}/api/v1`);
 }
 

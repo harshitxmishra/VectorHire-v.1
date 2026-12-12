@@ -1,5 +1,7 @@
 # VectorHire production transformation
 
+Current release proposal: [one-phase staging and release execution plan](29_RELEASE_EXECUTION_PLAN.md). This is pending owner review and preserves the existing production and publication approval boundaries.
+
 **Decision requested** · Approve the roadmap for implementation. Approve production containment independently and immediately. See [the approval boundary](04_SECURITY_AND_DATA_GOVERNANCE.md#immediate-containment-and-approval).
 
 **Baseline, 9 December 2026** · GitHub main and recorded Vercel production at aa2e7cd. Public preview returned 200 and both backend probes returned 500 during this planning pass. The prior candidate exposure and database metadata findings remain release blockers. The local redesign and skill are uncommitted work. All milestones below are planned, with containment awaiting approval.

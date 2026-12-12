@@ -9,6 +9,13 @@ import { AuthModule } from '../../src/auth/auth.module';
 import { SupabaseAuthGuard } from '../../src/auth/auth.guard';
 import { GlobalExceptionFilter } from '../../src/common/filters/http-exception.filter';
 import { EvidenceIntelligenceModule } from '../../src/evidence-intelligence/evidence-intelligence.module';
+import { processOneEvidenceJob } from '../../src/async-jobs/evidence-job.worker';
+import * as collector from '@/lib/services/repo-interrogator';
+import * as embeddings from '../../src/evidence-intelligence/local-embedding';
+import { randomUUID } from 'node:crypto';
+import { RecruitmentWritesModule } from '../../src/recruitment-writes/recruitment-writes.module';
+import { CandidateReadController } from '../../src/candidates/candidate-read.controller';
+import { CandidateReadRepository } from '../../src/candidates/candidate-read.repository';
 
 type FixtureDb = {
   query(sql: string, values?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>;
@@ -27,6 +34,8 @@ const toolsPath = process.env.VECTORHIRE_PHASE_E_SQL_TOOLS;
 
 type Binding = readonly [parameter: string, cast?: string];
 const rpcBindings: Record<string, readonly Binding[]> = {
+  recruitment_write_v1: [['op'], ['request_id'], ['target'], ['expected_version'], ['payload', 'jsonb']],
+  candidate_directory_v1: [['p_search'], ['p_status'], ['p_college'], ['p_min_score'], ['p_max_score'], ['p_sort'], ['p_direction'], ['p_page'], ['p_limit']],
   phase_e_ingest_v1: [
     ['p_candidate'], ['p_job'], ['p_source_type'], ['p_source_key'], ['p_source_ref'], ['p_revision'],
     ['p_observed_at'], ['p_fresh_until'], ['p_chunks', 'jsonb'], ['p_model'],
@@ -124,8 +133,10 @@ describe.skipIf(!toolsPath)('Phase E database-backed Nest integration', () => {
     await rehearseWorkspace(toolsPath!, ['--phase-e', '--contained-baseline'], async (fixture) => {
       connectFixtureDatabase(fixture);
       const module = await Test.createTestingModule({
-        imports: [AuthModule, EvidenceIntelligenceModule],
+        imports: [AuthModule, EvidenceIntelligenceModule, RecruitmentWritesModule],
+        controllers: [CandidateReadController],
         providers: [
+          CandidateReadRepository,
           { provide: APP_GUARD, useClass: SupabaseAuthGuard },
           { provide: APP_FILTER, useClass: GlobalExceptionFilter },
         ],
@@ -152,7 +163,8 @@ describe.skipIf(!toolsPath)('Phase E database-backed Nest integration', () => {
         const ingested = await intake(ingestion).expect(201);
         expect(ingested.body).toMatchObject({ current: true, created: true });
         const found = await a(api.get(intelligence + '/candidates/1/dossier?jobId=1')).expect(200);
-        const lead = found.body.evidence.find((hit: { citation: { sourceType: string } }) => hit.citation.sourceType === 'source_code');
+        const lead = found.body.evidence.find((hit: { citation: { sourceType: string; revision: string } }) =>
+          hit.citation.sourceType === 'source_code' && hit.citation.revision === revision);
         expect(lead.citation).toMatchObject({
           revision, collectionStatus: 'complete',
           sourceRef: 'https://github.com/harshitxmishra/vectorhire-v.1/blob/' + revision + '/' + path,
@@ -270,6 +282,99 @@ describe.skipIf(!toolsPath)('Phase E database-backed Nest integration', () => {
         await a(api.get(old)).expect(200).expect(({ body }) => expect(body.current).toBe(false));
         await a(api.post(old + '/reviews')).send({ decision: 'approve' }).expect(409);
         await create().send(makeCitation(oldChunk, body)).expect(404);
+
+        // Exercise the actual durable TypeScript worker against the same isolated
+        // PostgreSQL state. Only public-source collection and inference are faked.
+        const workerPath = 'lib/workspaces/legacy-operations.ts';
+        const workerContent = execFileSync('git', ['show', revision + ':' + workerPath], { encoding: 'utf8' });
+        const sourceSpy = vi.spyOn(collector, 'read_file_chunk').mockResolvedValue({ content: workerContent } as never);
+        const embedSpy = vi.spyOn(embeddings, 'embedLocally');
+        if (!process.env.VECTORHIRE_LOCAL_EMBEDDING_URL) {
+          embedSpy.mockImplementation(async (inputs) => inputs.map(() => [1, ...Array<number>(383).fill(0)]));
+        }
+        let queued: any;
+        const requestId = randomUUID();
+        const queueInput = { sourceType: 'source_code', owner: 'harshitxmishra', repository: 'VectorHire-v.1',
+          path: workerPath, commitSha: revision, firstLine: 1 };
+        const submit = async () => {
+          await fixture.role('authenticated', fixture.userA, fixture.workspaceA, async () => {
+            queued = (await fixture.db.query('select public.enqueue_evidence_ingestion_v1($1,1,1,$2::jsonb) as result',
+              [requestId, JSON.stringify(queueInput)])).rows[0].result;
+          });
+        };
+        const workerBindings: Record<string, readonly Binding[]> = {
+          claim_async_job_v1: [['p_kind']], load_evidence_ingestion_v1: [['p_id'], ['p_lease']],
+          heartbeat_evidence_ingestion_v1: [['p_id'], ['p_lease']],
+          missing_evidence_job_embeddings_v1: [['p_id'], ['p_lease'], ['p_digests', 'jsonb']],
+          complete_evidence_ingestion_v1: [['p_id'], ['p_lease'], ['p_source_ref'], ['p_revision'], ['p_observed_at'], ['p_fresh_until'], ['p_chunks', 'jsonb'], ['p_model']],
+          fail_evidence_ingestion_v1: [['p_id'], ['p_lease'], ['p_failure'], ['p_retryable']],
+        };
+        const workerRpc = async (name: string, args: Record<string, unknown>) => {
+          const bindings = workerBindings[name];
+          if (!bindings) throw new Error('Unexpected worker RPC');
+          let data: unknown;
+          await fixture.role('service_role', null as unknown as string, fixture.workspaceA, async () => {
+            data = (await fixture.db.query('select public.' + name + '(' + bindings.map(([, cast], i) => '$' + (i + 1) + (cast ? '::' + cast : '')).join(',') + ') as result',
+              bindings.map(([key, cast]) => cast ? JSON.stringify(args[key]) : args[key]))).rows[0].result;
+          });
+          return { data, error: null };
+        };
+        try {
+          await submit(); const originalId = queued.id;
+          await submit(); expect(queued.id).toBe(originalId);
+          expect(await processOneEvidenceJob(workerRpc)).toBe(originalId);
+          expect(embedSpy).toHaveBeenCalledTimes(1);
+          await a(api.get(intelligence + '/candidates/1/dossier?jobId=1')).expect(200)
+            .expect(({ body }) => expect(body.evidence.some((hit: any) => hit.citation.sourceRef.endsWith(workerPath))).toBe(true));
+          await fixture.role('authenticated', fixture.userA, fixture.workspaceA, async () => {
+            const status: any = (await fixture.db.query('select public.get_async_job_v1($1) as result', [originalId])).rows[0].result;
+            expect(status.state).toBe('succeeded'); expect(status.result.current).toBe(true);
+          });
+          expect(await processOneEvidenceJob(workerRpc)).toBeNull();
+          expect(embedSpy).toHaveBeenCalledTimes(1);
+          await fixture.role('authenticated', fixture.userA, fixture.workspaceA, async () => {
+            queued = (await fixture.db.query('select public.enqueue_evidence_ingestion_v1($1,1,1,$2::jsonb) as result',
+              [randomUUID(), JSON.stringify(queueInput)])).rows[0].result;
+          });
+          expect(await processOneEvidenceJob(workerRpc)).toBe(queued.id);
+          expect(embedSpy).toHaveBeenCalledTimes(1); // Unchanged evidence reuses persisted MiniLM vectors.
+        } finally { sourceSpy.mockRestore(); embedSpy.mockRestore(); }
+
+        // One real HTTP/database journey starting with newly written records.
+        // Fixture Auth/Data API transport is used; no hosted service is contacted.
+        const writes = '/api/v1/recruitment-writes';
+        const newCandidate = { requestId: randomUUID(), candidate: { full_name: 'Synthetic Journey A', email: 'journey-a@example.test' } };
+        const createdCandidate = await a(api.post(writes + '/candidates')).send(newCandidate).expect(201);
+        await a(api.post(writes + '/candidates')).send(newCandidate).expect(201)
+          .expect(({ body }) => expect(body.id).toBe(createdCandidate.body.id));
+        await a(api.post(writes + '/datasets/import')).send({ requestId: randomUUID(), datasetName: 'Synthetic journey',
+          rows: [{ full_name: 'Synthetic Journey B', email: 'journey-b@example.test' }] }).expect(201);
+        const directory = await a(api.get('/api/v1/candidate-directory?search=Synthetic%20Journey&limit=2')).expect(200);
+        expect(directory.body.total).toBe(2);
+        const ids = directory.body.candidates.map((row: any) => row.id);
+        const foreignDirectory = await b(api.get('/api/v1/candidate-directory?search=Synthetic%20Journey&limit=2')).expect(200);
+        expect(foreignDirectory.body.total).toBe(0);
+        const createdJob = await a(api.post(writes + '/jobs')).send({ requestId: randomUUID(),
+          job: { title: 'Synthetic PostgreSQL role', requirements: 'Implement PostgreSQL transaction controls.' } }).expect(201);
+        const createdJobId = createdJob.body.id;
+        await a(api.post(evaluations + `/jobs/${createdJobId}/rubric`)).send({ criteria: [
+          { key: 'postgres', label: 'PostgreSQL', description: 'Transaction implementation', query: 'PostgreSQL' },
+        ] }).expect(201);
+        for (const candidateId of ids) {
+          await intake({ candidateId, jobId: createdJobId,
+            source: { sourceType: 'resume', sourceKey: `synthetic:journey-${candidateId}`, sourceRevision: 'fixture:1',
+              observedAt: new Date().toISOString(), content: 'Implemented PostgreSQL transactions with explicit rollback and ownership checks.' },
+          }).expect(201);
+          const path = intelligence + `/jobs/${createdJobId}/candidates/${candidateId}`;
+          const prepared = await a(api.post(path + '/prepare-evaluation')).expect(201);
+          expect(prepared.body.contextChunkIds.length).toBeGreaterThan(0);
+          const submitted = await a(api.post(evaluations + `/jobs/${createdJobId}/candidates/${candidateId}`))
+            .send({ rubricId: prepared.body.rubricId, contextChunkIds: prepared.body.contextChunkIds, findings: prepared.body.findings }).expect(201);
+          await a(api.post(evaluations + '/' + submitted.body.id + '/reviews')).send({ decision: 'approve' }).expect(201);
+        }
+        await a(api.post(intelligence + `/jobs/${createdJobId}/comparison`)).send({ candidateIds: ids }).expect(201)
+          .expect(({ body }) => expect(body.candidates.map((row: any) => row.reviewStatus)).toEqual(['approved', 'approved']));
+        await b(api.post(intelligence + `/jobs/${createdJobId}/comparison`)).send({ candidateIds: ids }).expect(404);
       } finally {
         await app.close();
       }
