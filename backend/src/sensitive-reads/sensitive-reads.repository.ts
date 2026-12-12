@@ -27,6 +27,8 @@ const documents = z.object({
   rows: z.array(z.object({ id: z.uuid(), kind: z.enum(['resume', 'supporting_document']), created_at: z.string() })).max(50),
   nextBefore: z.uuid().nullable(),
 });
+const documentReservation = z.strictObject({ id: z.uuid(), state: z.enum(['uploading', 'available']) });
+const documentRevocation = z.strictObject({ id: z.uuid(), state: z.enum(['cleanup_pending', 'deleted']), cleanupRequired: z.boolean() });
 const SIGNED_URL_SECONDS = 60;
 
 @Injectable()
@@ -80,6 +82,20 @@ export class SensitiveReadsRepository {
 
   listDocuments(context: WorkspaceReadContext, candidateId: number, before: string | null): Promise<DocumentSummaryPage> {
     return this.read(context, 't2c_candidate_documents_v1', { p_candidate: candidateId, p_before: before }, documents);
+  }
+
+  reserveDocument(context: WorkspaceReadContext, candidateId: number, documentId: string, size: number, digest: string) {
+    return this.read(context, 'reserve_candidate_document_v1', {
+      p_candidate: candidateId, p_document: documentId, p_kind: 'resume', p_size: size, p_sha256: digest,
+    }, documentReservation);
+  }
+
+  completeDocumentUpload(context: WorkspaceReadContext, documentId: string) {
+    return this.read(context, 'complete_candidate_document_upload_v1', { p_document: documentId }, z.literal(true));
+  }
+
+  revokeDocument(context: WorkspaceReadContext, candidateId: number, documentId: string) {
+    return this.read(context, 'revoke_candidate_document_v1', { p_candidate: candidateId, p_document: documentId }, documentRevocation);
   }
 
   async signDocument(context: WorkspaceReadContext, candidateId: number, documentId: string) {

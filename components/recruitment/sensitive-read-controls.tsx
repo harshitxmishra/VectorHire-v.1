@@ -87,13 +87,97 @@ export function CandidateDirectorySensitiveReads() {
   </>;
 }
 
-function DocumentRows({ candidateId, workspaceId }: { candidateId: number; workspaceId: string }) {
+function DocumentRows({ candidateId, workspaceId, canManage }: { candidateId: number; workspaceId: string; canManage: boolean }) {
   const [before, setBefore] = useState<string | null>(null);
   const [failure, setFailure] = useState(false);
   const [pending, setPending] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [uploadError, setUploadError] = useState(false);
+  const [processingJobId, setProcessingJobId] = useState<string>();
+  const [processingState, setProcessingState] = useState<string>();
   const [download, setDownload] = useState<{ url: string; expiresAt: number }>();
   const base = `${SENSITIVE_READS}/candidates/${candidateId}/documents`;
   const { current, retry } = useWorkspaceRead<DocumentSummaryPage>(`${base}${before ? `?before=${before}` : ''}`);
+
+  useEffect(() => {
+    if (!processingJobId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const response = await fetchWithAuth(`/api/v1/async-jobs/${processingJobId}`, {
+          headers: { [WORKSPACE_HEADER]: workspaceId }, cache: 'no-store',
+        });
+        if (!response.ok) throw new Error();
+        const job = await response.json();
+        if (!active || job.id !== processingJobId) return;
+        setProcessingState(job.state);
+        if (['queued', 'leased', 'dispatching'].includes(job.state)) timer = setTimeout(() => { void poll(); }, 2000);
+      } catch {
+        if (active) setProcessingState('status_unavailable');
+      }
+    };
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [processingJobId, workspaceId]);
+
+  async function upload(file?: File) {
+    if (!file) return;
+    setUploading(true); setUploadError(false); setNotice('');
+    try {
+      const form = new FormData(); form.set('file', file);
+      const response = await fetchWithAuth(`${base}/resume`, {
+        method: 'POST', headers: { [WORKSPACE_HEADER]: workspaceId }, body: form, cache: 'no-store',
+      });
+      if (!response.ok) throw new Error('Upload unavailable');
+      const document = await response.json();
+      if (document.state !== 'available' || typeof document.id !== 'string') throw new Error('Upload unavailable');
+      const idempotencyKey = crypto.randomUUID();
+      const queued = await fetchWithAuth('/api/v1/evidence-intelligence/ingestion-jobs/resume', {
+        method: 'POST', headers: { [WORKSPACE_HEADER]: workspaceId, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idempotencyKey, candidateId, documentId: document.id }), cache: 'no-store',
+      });
+      if (!queued.ok) throw new Error('Processing unavailable');
+      const job = await queued.json();
+      if (typeof job.id !== 'string' || job.kind !== 'evidence_ingestion') throw new Error('Processing unavailable');
+      setProcessingJobId(job.id); setProcessingState(job.state);
+      setNotice('Resume uploaded. Evidence processing is queued.'); retry();
+    } catch { setUploadError(true); }
+    finally { setUploading(false); }
+  }
+
+  async function revoke(id: string) {
+    setPending(true); setFailure(false);
+    try {
+      const response = await fetchWithAuth(`${base}/${id}/revoke`, {
+        method: 'POST', headers: { [WORKSPACE_HEADER]: workspaceId }, cache: 'no-store',
+      });
+      if (!response.ok) throw new Error();
+      setNotice('Document access revoked. Private cleanup is queued.'); retry();
+    } catch { setFailure(true); }
+    finally { setPending(false); }
+  }
+
+  async function collectRepository(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setUploadError(false); setNotice(''); setUploading(true);
+    const form = new FormData(event.currentTarget);
+    const firstLine = Number(form.get('firstLine'));
+    try {
+      const response = await fetchWithAuth('/api/v1/evidence-intelligence/ingestion-jobs/repository', {
+        method: 'POST', headers: { [WORKSPACE_HEADER]: workspaceId, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idempotencyKey: globalThis.crypto.randomUUID(), candidateId,
+          owner: form.get('owner'), repository: form.get('repository'), commitSha: form.get('commitSha'),
+          path: form.get('path'), firstLine }), cache: 'no-store',
+      });
+      if (!response.ok) throw new Error();
+      const job = await response.json();
+      if (typeof job.id !== 'string' || job.kind !== 'evidence_ingestion') throw new Error();
+      setProcessingJobId(job.id); setProcessingState(job.state);
+      setNotice('Pinned public repository excerpt queued for evidence processing.');
+    } catch { setUploadError(true); }
+    finally { setUploading(false); }
+  }
 
   async function prepare(id: string) {
     setFailure(false);
@@ -121,10 +205,29 @@ function DocumentRows({ candidateId, workspaceId }: { candidateId: number; works
   if ('error' in current) return <div role="alert"><p>{current.error}</p><Button onClick={retry}>Retry</Button></div>;
   const { rows, nextBefore } = current.result;
   return <>
+    {canManage && <label>Upload resume PDF (max 5 MiB){' '}
+      <input type="file" accept="application/pdf,.pdf" disabled={uploading} onChange={(event) => { void upload(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} />
+    </label>}
+    {canManage && <form onSubmit={(event) => void collectRepository(event)}>
+      <fieldset disabled={uploading}>
+        <legend>Collect a pinned public repository excerpt</legend>
+        <label>Owner <input name="owner" required maxLength={39} pattern="[A-Za-z0-9][A-Za-z0-9-]{0,38}" /></label>{' '}
+        <label>Repository <input name="repository" required maxLength={100} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{0,99}" /></label>{' '}
+        <label>Commit SHA <input name="commitSha" required minLength={40} maxLength={64} pattern="[A-Fa-f0-9]{40}([A-Fa-f0-9]{24})?" /></label>{' '}
+        <label>File path <input name="path" required maxLength={150} /></label>{' '}
+        <label>First line <input name="firstLine" type="number" min={1} max={100000} defaultValue={1} required /></label>{' '}
+        <Button type="submit">Queue repository collection</Button>
+      </fieldset>
+    </form>}
+    {uploading && <p role="status">Uploading and registering private resume…</p>}
+    {notice && <p role="status">{notice}</p>}
+    {processingJobId && <p role="status">Evidence processing: {processingState ?? 'checking status'}</p>}
+    {uploadError && <p role="alert">Upload or processing could not be confirmed. Check the document list before retrying.</p>}
     {rows.length === 0 ? <p>No verified documents are registered.</p> : <ul>
       {rows.map((row) => <li key={row.id}>
         {row.kind === 'resume' ? 'Resume' : 'Supporting document'} · {new Date(row.created_at).toLocaleDateString()}{' '}
         <Button disabled={pending} onClick={() => void prepare(row.id)}>Prepare download</Button>
+        {canManage && <Button disabled={pending} onClick={() => void revoke(row.id)}>Revoke and clean up</Button>}
       </li>)}
     </ul>}
     {failure && <p role="alert">The document link could not be confirmed.</p>}
@@ -142,6 +245,6 @@ export function CandidatePrivateDocuments({ candidateId }: { candidateId: number
   if (!user || !workspaceId || workspacePending || !['owner', 'admin', 'recruiter'].includes(user.role)) return null;
   return <details onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Private documents</summary>
-    {open && <DocumentRows key={`${workspaceId}/${candidateId}`} candidateId={candidateId} workspaceId={workspaceId} />}
+    {open && <DocumentRows key={`${workspaceId}/${candidateId}`} candidateId={candidateId} workspaceId={workspaceId} canManage={['owner', 'admin'].includes(user.role)} />}
   </details>;
 }

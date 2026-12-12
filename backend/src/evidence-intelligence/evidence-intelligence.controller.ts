@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, ForbiddenException, Get, Header, Headers, Inject, Param, Post, Query, ServiceUnavailableException, UnauthorizedException,
+  BadRequestException, Body, Controller, ForbiddenException, Get, Header, Headers, HttpCode, Inject, Param, Post, Query, ServiceUnavailableException, UnauthorizedException,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
@@ -28,6 +28,18 @@ const repositoryInput = z.strictObject({
   owner: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/),
   repository: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/),
   commitSha: z.string().regex(/^[0-9a-f]{40}$/),
+  path: z.string().max(150).regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
+    .refine((path) => !path.split('/').some((part) => part === '.' || part === '..')),
+  firstLine: z.number().int().min(1).max(100000).default(1),
+});
+const resumeJobInput = z.strictObject({
+  idempotencyKey: z.uuid(), candidateId: entityId, jobId: entityId.optional(), documentId: z.uuid(),
+});
+const repositoryJobInput = z.strictObject({
+  idempotencyKey: z.uuid(), candidateId: entityId, jobId: entityId.optional(),
+  owner: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/),
+  repository: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/),
+  commitSha: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/i),
   path: z.string().max(150).regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
     .refine((path) => !path.split('/').some((part) => part === '.' || part === '..')),
   firstLine: z.number().int().min(1).max(100000).default(1),
@@ -67,6 +79,41 @@ export class EvidenceIntelligenceController {
     @Inject(EvidenceIntelligenceRepository) private readonly repository: EvidenceIntelligenceRepository,
     @Inject(EvidenceIntelligenceService) private readonly intelligence: EvidenceIntelligenceService,
   ) {}
+
+  @Post('ingestion-jobs/resume')
+  @HttpCode(202)
+  @Header('Cache-Control', 'private, no-store')
+  async enqueueResume(@CurrentUser() access: WorkspaceAccess, @Headers() headers: Record<string, string | undefined>, @Body() body: unknown) {
+    requireLocalIntake();
+    if (process.env.VECTORHIRE_LOCAL_RESUME_EXTRACTION !== 'true') {
+      throw new ServiceUnavailableException('Resume extraction is disabled.');
+    }
+    const scope = context(access, { authorization: headers.authorization });
+    if (access.role !== 'owner' && access.role !== 'admin') throw new ForbiddenException('Workspace administrator required.');
+    const request = parse(resumeJobInput, body);
+    await this.repository.authorizeResume(scope, request.candidateId, request.jobId, request.documentId.toLowerCase());
+    return this.repository.enqueueIngestion(scope, request.idempotencyKey, request.candidateId, request.jobId,
+      { sourceType: 'resume', documentId: request.documentId.toLowerCase() });
+  }
+
+  @Post('ingestion-jobs/repository')
+  @HttpCode(202)
+  @Header('Cache-Control', 'private, no-store')
+  async enqueueRepository(@CurrentUser() access: WorkspaceAccess, @Headers() headers: Record<string, string | undefined>, @Body() body: unknown) {
+    requireLocalIntake();
+    if (process.env.VECTORHIRE_LOCAL_PUBLIC_GITHUB_INTAKE !== 'true') {
+      throw new ServiceUnavailableException('Public repository collection is disabled.');
+    }
+    const scope = context(access, { authorization: headers.authorization });
+    if (access.role !== 'owner' && access.role !== 'admin') throw new ForbiddenException('Workspace administrator required.');
+    const request = parse(repositoryJobInput, body);
+    // This scoped read verifies the subject before any public repository request is queued.
+    await this.repository.missingEmbeddings(scope, request.candidateId, request.jobId, ['0'.repeat(64)]);
+    return this.repository.enqueueIngestion(scope, request.idempotencyKey, request.candidateId, request.jobId, {
+      sourceType: 'source_code', owner: request.owner, repository: request.repository,
+      commitSha: request.commitSha.toLowerCase(), path: request.path, firstLine: request.firstLine,
+    });
+  }
 
   @Post('fixtures/resume')
   @Header('Cache-Control', 'private, no-store')

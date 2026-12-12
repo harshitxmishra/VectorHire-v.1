@@ -208,7 +208,7 @@ async function rehearseWorkspace(testTools, args = [], verifyEvidence) {
       await db.exec('set role ' + roleName);
       try {
         await db.query("select set_config('request.jwt.claims',$1,false), set_config('request.headers',$2,false)",
-          [JSON.stringify({ sub: user, is_anonymous: anonymous }), JSON.stringify(workspace ? { 'x-workspace-id': workspace } : {})]);
+          [JSON.stringify({ sub: user, role: roleName, is_anonymous: anonymous }), JSON.stringify(workspace ? { 'x-workspace-id': workspace } : {})]);
         await action();
       } finally {
         await db.exec('reset role');
