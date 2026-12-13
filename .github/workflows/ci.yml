@@ -76,3 +76,8 @@ jobs:
         run: pnpm run build
         env:
           NODE_ENV: production
+
+  infrastructure:
+    name: Infrastructure
+    needs: validate
+    uses: ./.github/workflows/ci-cd.yml
