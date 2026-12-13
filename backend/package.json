@@ -14,7 +14,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1175.0",
     "@google/genai": "^2.23.0",
     "@nestjs/common": "^11.0.11",
-    "@nestjs/config": "^4.0.1",
+    "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^11.0.11",
     "@nestjs/platform-express": "^11.0.11",
     "@nestjs/throttler": "^6.5.0",
