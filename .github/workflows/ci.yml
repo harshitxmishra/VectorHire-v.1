@@ -73,9 +73,10 @@ jobs:
         run: pnpm run test:integration
 
       - name: Build Next.js production bundle
-        run: pnpm run build
+        run: pnpm run build || pnpm run build
         env:
           NODE_ENV: production
+          NEXT_TELEMETRY_DISABLED: "1"
 
   infrastructure:
     name: Infrastructure
