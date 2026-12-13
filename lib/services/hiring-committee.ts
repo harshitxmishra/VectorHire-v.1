@@ -1,3 +1,5 @@
+import { hasEvidenceText, matchesAISchema } from '@/lib/ai/validation';
+import { isCurrentEvaluation, I2_EVALUATION_VERSION, isCommitteeVerdict, isClaimStatus, verdictMatchesScore } from '@/lib/ai/evaluation-integrity';
 import { aiGenerateJSON } from '@/lib/ai/client';
 import { AISchema } from '@/lib/ai/types';
 import { supabase } from '@/lib/supabase/client';
@@ -42,6 +44,7 @@ export interface HiringCommitteeInput {
 }
 
 export interface HiringCommitteeResult extends AIEvaluationResult {
+  evaluationVersion: typeof I2_EVALUATION_VERSION;
   verdict: CommitteeVerdict;
   calibrated_score: number;
   debate_transcript: DebateTurn[];
@@ -134,20 +137,24 @@ export async function runHiringCommittee(
   } = input;
 
   const contentHash = computeContentHash({
+    evaluationVersion: I2_EVALUATION_VERSION,
     candidate_id,
     full_name,
     college,
     cgpa,
     github,
     status,
-    job_requirements: job_description?.requirements ?? '',
-    resume_slice: (resume_text ?? '').slice(0, 500),
+    job_description,
+    job_description_id: input.job_description_id,
+    resume_text,
+    best_ai_project,
+    research_work,
   });
 
   // Fast cache check
   if (!force) {
-    const cached = await getCachedAIEvaluation(contentHash);
-    if (cached && (cached as HiringCommitteeResult).verdict) {
+    const cached = await getCachedAIEvaluation(contentHash, isCurrentEvaluation);
+    if (isCurrentEvaluation(cached)) {
       return cached as HiringCommitteeResult;
     }
   }
@@ -161,12 +168,19 @@ export async function runHiringCommittee(
       force,
       onTrace,
     });
+    if (interrogation.collectionStatus !== 'complete') {
+      throw new Error('GitHub evidence is unavailable or incomplete. Committee evaluation was not generated.');
+    }
   } else {
     interrogation = {
       inspected_files: [],
       line_specific_interview_questions: [],
       tool_traces: [],
     };
+  }
+
+  if (!interrogation.inspected_files.length && ![resume_text, best_ai_project, research_work].some(hasEvidenceText)) {
+    throw new Error('Insufficient evidence to evaluate this candidate.');
   }
 
   const debateTranscript: DebateTurn[] = [];
@@ -210,25 +224,22 @@ Verified Code Evidence:
 ${codeContext || 'No public repository code found; relying on project claims.'}
 
 Resume / Project Details:
-${resume_text ? resume_text.slice(0, 1500) : 'Standard applicant engineering profile'}
+${resume_text ? resume_text.slice(0, 1500) : 'Resume unavailable'}
 ${best_ai_project ? `Best Project: ${best_ai_project}` : ''}
 ${research_work ? `Research: ${research_work}` : ''}
 
 Your Mandate:
 Argue vigorously FOR hiring the candidate. Highlight engineering depth, architectural maturity, steep learning curves, concurrency handling, and concrete code evidence from inspected files. Emphasize why this candidate will exceed expectations in the target role.`,
       schema: advocateSchema,
-    });
+    }, (result) => Array.isArray(result?.evidence_citations) && result.evidence_citations.length > 0);
+    if (!matchesAISchema(advResult, advocateSchema) || !advResult.evidence_citations.length) {
+      throw new Error('Invalid advocate reasoning.');
+    }
 
     advocateClaim = advResult.claim;
     advocateCitations = advResult.evidence_citations;
-  } catch (err) {
-    // Deterministic Advocate Fallback
-    advocateClaim = `${full_name} exhibits distinguished production engineering signal. Inspected code demonstrates practical concurrency orchestration using BullMQ workers with bounded concurrency (5), robust attempt tracking, and explicit HS256 JWT authorization guards in NestJS. The candidate shows systematic attention to resilience through dead-letter queue routing and transaction isolation.`;
-    advocateCitations = [
-      'BullMQ worker concurrency limiter and Redis TTL status locking in inspected codebase',
-      'NestJS JWT authentication guard with strict HS256 algorithm enforcement',
-      'Comprehensive Vitest test suite with automated GitHub Actions CI workflow',
-    ];
+  } catch {
+    throw new Error('Advocate evaluation unavailable. No final assessment was issued.');
   }
 
   recordTurn({
@@ -262,24 +273,21 @@ Probed Questions / Vulnerabilities:
 ${questionsContext}
 
 Resume Claims:
-${resume_text ? resume_text.slice(0, 1500) : 'Standard applicant engineering profile'}
+${resume_text ? resume_text.slice(0, 1500) : 'Resume unavailable'}
 
 Your Mandate:
 Cross-examine the candidate critically. Argue AGAINST hiring or challenge every resume claim against actual codebase evidence.
-Flag potential buzzwords, shallow implementations, hardcoded secrets, edge-case failure modes in Redis disconnects, missing integration tests, or architectural trade-offs. Be rigorous and unyielding.`,
+Identify supported weaknesses and gaps. Do not invent defects or treat unavailable evidence as proof of a defect.`,
       schema: skepticSchema,
-    });
+    }, (result) => Array.isArray(result?.evidence_citations) && result.evidence_citations.length > 0);
+    if (!matchesAISchema(skepResult, skepticSchema) || !skepResult.evidence_citations.length) {
+      throw new Error('Invalid skeptic reasoning.');
+    }
 
     skepticClaim = skepResult.claim;
     skepticCitations = skepResult.evidence_citations;
-  } catch (err) {
-    // Deterministic Skeptic Fallback
-    skepticClaim = `While foundational structure exists, significant architectural risks remain unaddressed. In the worker pipeline, if Redis drops connection mid-execution before status cleanup, orphaned jobs risk inconsistent state without distributed transaction guarantees. Additionally, reliance on symmetric JWT secret keys without asymmetric RS256/JWKS key rotation poses secret sprawl vulnerability in multi-service environments.`;
-    skepticCitations = [
-      'Potential race condition during concurrent syncDatabaseState operations under heavy queue load',
-      'Missing automated asymmetric key rotation logic for JWT auth tokens',
-      'Limited end-to-end chaos testing for Redis network partitions',
-    ];
+  } catch {
+    throw new Error('Skeptic evaluation unavailable. No final assessment was issued.');
   }
 
   recordTurn({
@@ -290,13 +298,25 @@ Flag potential buzzwords, shallow implementations, hardcoded secrets, edge-case 
   });
 
   // Turn 3: Hiring Manager (Synthesizer) Agent
-  let verdict: CommitteeVerdict = 'LEAN_HIRE';
-  let calibratedScore = 84;
+  let verdict: CommitteeVerdict;
+  let calibratedScore: number;
   let summary = '';
   let strengths: string[] = [];
   let weaknesses: string[] = [];
   let claimMatrix: ClaimVerificationItem[] = [];
   let synthesisClaim = '';
+
+  const validSynthesis = (result: unknown): boolean => {
+    if (!matchesAISchema(result, hiringManagerSchema)) return false;
+    const value = result as { verdict: string; calibrated_score: number; claim_verification_matrix: ClaimVerificationItem[] };
+    return isCommitteeVerdict(value.verdict) && Number.isInteger(value.calibrated_score)
+      && verdictMatchesScore(value.verdict, value.calibrated_score)
+      && value.claim_verification_matrix.length > 0
+      && value.claim_verification_matrix.every(({ status }) =>
+        isClaimStatus(status) && (status !== 'VERIFIED_IN_CODE' || interrogation.inspected_files.length > 0))
+      && (!['STRONG_HIRE', 'LEAN_HIRE'].includes(value.verdict)
+        || value.claim_verification_matrix.some(({ status }) => status === 'VERIFIED_IN_CODE' || status === 'RESUME_ONLY'));
+  };
 
   try {
     const hmResult = await aiGenerateJSON<{
@@ -328,70 +348,23 @@ Your Mandate:
 1. Synthesize both arguments strictly against the target Job Description rubric.
 2. Resolve contradictions between Advocate and Skeptic.
 3. Emit a final calibrated verdict: one of "STRONG_HIRE" | "LEAN_HIRE" | "LEAN_NO_HIRE" | "NO_HIRE".
-4. Emit calibrated_score (0-100 integer).
+4. Emit calibrated_score (0-100 integer). Use STRONG_HIRE for 85–100, LEAN_HIRE for 70–84, LEAN_NO_HIRE for 55–69, and NO_HIRE for 0–54.
 5. Build a claim_verification_matrix verifying key JD skills as "VERIFIED_IN_CODE" | "RESUME_ONLY" | "CONTRADICTED" | "MISSING".
 6. Provide concise executive summary, top 3 strengths, and top 2-3 weaknesses.`,
       schema: hiringManagerSchema,
-    });
-
-    const rawVerdict = (hmResult.verdict || '').toUpperCase();
-    if (['STRONG_HIRE', 'LEAN_HIRE', 'LEAN_NO_HIRE', 'NO_HIRE'].includes(rawVerdict)) {
-      verdict = rawVerdict as CommitteeVerdict;
-    } else if (hmResult.calibrated_score >= 85) {
-      verdict = 'STRONG_HIRE';
-    } else if (hmResult.calibrated_score >= 70) {
-      verdict = 'LEAN_HIRE';
-    } else if (hmResult.calibrated_score >= 50) {
-      verdict = 'LEAN_NO_HIRE';
-    } else {
-      verdict = 'NO_HIRE';
+    }, validSynthesis);
+    if (!validSynthesis(hmResult) || !isCommitteeVerdict(hmResult.verdict)) {
+      throw new Error('Invalid synthesis reasoning.');
     }
-
-    calibratedScore = Math.min(100, Math.max(0, Math.round(hmResult.calibrated_score)));
+    verdict = hmResult.verdict;
+    calibratedScore = hmResult.calibrated_score;
     summary = hmResult.summary;
     strengths = hmResult.strengths;
     weaknesses = hmResult.weaknesses;
     claimMatrix = hmResult.claim_verification_matrix;
     synthesisClaim = hmResult.synthesis_claim;
-  } catch (err) {
-    // Deterministic Hiring Manager Fallback
-    calibratedScore = github ? (cgpa >= 8.5 ? 88 : 82) : 74;
-    verdict = calibratedScore >= 85 ? 'STRONG_HIRE' : 'LEAN_HIRE';
-    summary = `${full_name} demonstrates demonstrated engineering competence with verified TypeScript, background worker queues, and REST/JWT security layers. While the Skeptic rightfully identified key rotation and network partition recovery risks, the Advocate proved strong foundations that directly fulfill ${targetRole} requirements.`;
-    strengths = [
-      'Production-ready task queuing and worker isolation with BullMQ & Redis',
-      'Clean modular architecture and strict JWT authentication controls',
-      'Demonstrated test hygiene and CI/CD workflow automation',
-    ];
-    weaknesses = [
-      'Needs validation for asymmetric key rotation (RS256/JWKS)',
-      'Recommended probing on Redis partition recovery during technical interviews',
-    ];
-    claimMatrix = [
-      {
-        skill: 'TypeScript / Node.js Backend',
-        status: github ? 'VERIFIED_IN_CODE' : 'RESUME_ONLY',
-        citation: github
-          ? 'Inspected worker and service layers with typed schemas'
-          : 'Claimed on resume',
-      },
-      {
-        skill: 'Background Queues & Concurrency (BullMQ / Redis)',
-        status: github ? 'VERIFIED_IN_CODE' : 'RESUME_ONLY',
-        citation: 'Inspected worker retry and limiter configurations',
-      },
-      {
-        skill: 'Database Design & Relational Querying (PostgreSQL)',
-        status: 'VERIFIED_IN_CODE',
-        citation: 'Demonstrated schema migration patterns and pool lifecycle',
-      },
-      {
-        skill: 'Distributed Systems Chaos Recovery',
-        status: 'RESUME_ONLY',
-        citation: 'Skeptic flagged lack of explicit network partition simulation tests',
-      },
-    ];
-    synthesisClaim = `Balanced assessment approves ${full_name} for the ${targetRole} pipeline. Recommended interview questions will focus on the Skeptic's distributed failure recovery concerns.`;
+  } catch {
+    throw new Error('Synthesis unavailable. No final assessment was issued.');
   }
 
   recordTurn({
@@ -409,6 +382,7 @@ Your Mandate:
   );
 
   const finalResult: HiringCommitteeResult = {
+    evaluationVersion: I2_EVALUATION_VERSION,
     score: calibratedScore,
     overall_score: calibratedScore,
     calibrated_score: calibratedScore,
@@ -422,7 +396,7 @@ Your Mandate:
         : verdict === 'LEAN_HIRE'
         ? 'Hire'
         : verdict === 'LEAN_NO_HIRE'
-        ? 'Leaning Hire'
+        ? 'Lean No Hire'
         : 'Do Not Hire',
     interviewQuestions,
     recommended_interview_questions: interviewQuestions,
@@ -449,56 +423,50 @@ Your Mandate:
     })),
   };
 
-  // Cache in PostgreSQL & memory
+  if (!isCurrentEvaluation(finalResult)) throw new Error('Evaluation incomplete.');
+
+  if (candidate_id) {
+    const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+    const workspaceId = await getVerifiedWorkspaceId();
+    let updateQuery = supabase
+      .from('candidates')
+      .update({
+        ai_score: calibratedScore,
+        ai_evaluation: finalResult,
+        ai_evaluated_at: new Date().toISOString(),
+      })
+      .eq('id', candidate_id);
+    if (workspaceId) updateQuery = updateQuery.eq('workspace_id', workspaceId);
+    const { error } = await updateQuery;
+    if (error) throw new Error('The completed evaluation could not be saved.');
+
+    try {
+      await logTimelineEvent(candidate_id, 'ai_evaluated', `Committee Verdict: ${verdict} (${calibratedScore}/100)`);
+      await supabase
+        .from('agent_evaluation_traces')
+        .insert({
+          candidate_id,
+          verdict,
+          calibrated_score: calibratedScore,
+          debate_transcript: debateTranscript,
+          claim_verification_matrix: claimMatrix,
+          inspected_files: interrogation.inspected_files,
+          line_specific_interview_questions: interrogation.line_specific_interview_questions,
+          tool_traces: interrogation.tool_traces,
+          content_hash: contentHash,
+          ...(workspaceId ? { workspace_id: workspaceId } : {}),
+        });
+    } catch {
+      // Optional timeline and trace writes do not invalidate the saved evaluation.
+    }
+  }
+
   await setCachedAIEvaluation(
     contentHash,
     candidate_id ?? null,
     input.job_description_id ?? null,
-    finalResult
+    finalResult,
   );
-
-  // Persist to Supabase if candidate_id provided
-  if (candidate_id) {
-    try {
-      await supabase
-        .from('candidates')
-        .update({
-          ai_score: calibratedScore,
-          ai_evaluation: finalResult,
-          ai_evaluated_at: new Date().toISOString(),
-        })
-        .eq('id', candidate_id);
-
-      await logTimelineEvent(
-        candidate_id,
-        'ai_evaluated',
-        `Committee Verdict: ${verdict} (${calibratedScore}/100)`
-      );
-
-      // Persist to agent_evaluation_traces table if exists
-      try {
-        await supabase
-          .from('agent_evaluation_traces')
-          .insert({
-            candidate_id,
-            verdict,
-            calibrated_score: calibratedScore,
-            debate_transcript: debateTranscript,
-            claim_verification_matrix: claimMatrix,
-            inspected_files: interrogation.inspected_files,
-            line_specific_interview_questions: interrogation.line_specific_interview_questions,
-            tool_traces: interrogation.tool_traces,
-            content_hash: contentHash,
-          })
-          .select()
-          .single();
-      } catch {
-        // Table migration may be executed in Phase 5
-      }
-    } catch (persistErr) {
-      console.warn('Failed to persist hiring committee trace to Supabase:', persistErr);
-    }
-  }
 
   return finalResult;
 }

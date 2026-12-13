@@ -9,7 +9,9 @@ export interface Candidate {
   cgpa: number;
   github: string | null;
   status: string;
-  ai_score: number;
+  ai_score: number | null;
+  intelligence_status?: 'validated' | 'historical_unverified' | 'unavailable';
+  github_intelligence_status?: 'historical_unverified' | 'unavailable';
   branch: string | null;
   best_ai_project: string | null;
   research_work: string | null;
@@ -54,7 +56,9 @@ export interface DeepRepoAnalysis {
 }
 
 export interface GitHubIntelligence {
-  score: number;
+  collectionVersion?: number;
+  collectionStatus?: 'complete' | 'partial';
+  score: number | null;
   subScores?: GitHubSubScores;
   summary: string;
   languages: string[];
@@ -137,6 +141,7 @@ export interface AgentEvaluationTrace {
 }
 
 export interface AIEvaluationResult {
+  evaluationVersion?: number;
   score: number;
   overall_score?: number;
   summary: string;
@@ -168,7 +173,8 @@ export interface SourcedProspect {
   full_name: string | null;
   avatar_url: string | null;
   profile_url: string;
-  score: number;
+  score: number | null;
+  intelligence_status?: 'validated' | 'historical_unverified';
   cited_repos: string[];
   personalized_email_draft: string;
   status: ProspectStatus;
@@ -212,7 +218,7 @@ export interface KPIData {
   totalCandidates: number;
   shortlisted: number;
   pendingReview: number;
-  averageAIScore: number;
+  averageAIScore: number | null;
   topCollege: string;
   highScorers: number;
   assessmentsPending: number;
@@ -227,7 +233,7 @@ export interface CollegeGroup {
   college: string;
   totalCandidates: number;
   shortlistedCount: number;
-  averageAIScore: number;
+  averageAIScore: number | null;
 }
 
 export interface ScoreBucket {
@@ -254,6 +260,7 @@ export type PipelineStage = (typeof PIPELINE_STAGES)[number];
 export type InterviewStatus = 'scheduled' | 'completed' | 'cancelled';
 
 export interface Interview {
+  booking_status?: 'local_alternative' | 'unverified';
   id: number;
   created_at: string;
   candidate_id: number;
@@ -285,7 +292,7 @@ export interface OfferLetter {
   s3_pdf_key?: string | null;
   s3_pdf_url?: string | null;
   shareable_url?: string;
-  candidates?: { full_name: string; email: string; college?: string } | null;
+  candidates?: { full_name: string } | null;
 }
 
 export interface EmailLog {
@@ -300,6 +307,7 @@ export interface EmailLog {
 }
 
 export interface TimelineEvent {
+  display_label?: string;
   id: number;
   created_at: string;
   candidate_id: number;

@@ -14,8 +14,8 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { useMemo, useState } from 'react';
-import { Candidate, JobMatchResult } from '@/lib/types';
-import { compositeScore } from '@/lib/utils/scoring';
+import { Candidate } from '@/lib/types';
+import { validatedCandidateScore } from '@/lib/utils/scoring';
 
 const useStyles = makeStyles({
   row: {
@@ -32,24 +32,23 @@ interface ShortlistDialogProps {
   open: boolean;
   onClose: () => void;
   candidates: Candidate[];
-  matches: Record<number, JobMatchResult>;
   onConfirm: (candidateIds: number[]) => Promise<void>;
 }
 
-export function ShortlistDialog({ open, onClose, candidates, matches, onConfirm }: ShortlistDialogProps) {
+export function ShortlistDialog({ open, onClose, candidates, onConfirm }: ShortlistDialogProps) {
   const styles = useStyles();
   const [confirming, setConfirming] = useState(false);
 
   const ranked = useMemo(
     () =>
       [...candidates]
-        .map((c) => ({ candidate: c, score: compositeScore(c, matches) }))
-        .sort((a, b) => b.score - a.score),
-    [candidates, matches]
+        .map((c) => ({ candidate: c, score: validatedCandidateScore(c) }))
+        .sort((a, b) => (b.score ?? -1) - (a.score ?? -1)),
+    [candidates]
   );
 
   const [selected, setSelected] = useState<Set<number>>(
-    () => new Set(ranked.slice(0, Math.ceil(ranked.length * 0.3)).map((r) => r.candidate.id))
+    () => new Set()
   );
 
   const toggle = (id: number) => {
@@ -73,8 +72,7 @@ export function ShortlistDialog({ open, onClose, candidates, matches, onConfirm 
           <DialogTitle>Generate Shortlist</DialogTitle>
           <DialogContent>
             <Caption1>
-              Ranked by AI Score + JD Match + GitHub Score + Assessment Score (whichever are available).
-              Top 30% pre-selected — override as needed.
+              Ranked by validated committee score. Select candidates to shortlist.
             </Caption1>
             {ranked.map(({ candidate, score }) => (
               <div key={candidate.id} className={styles.row}>
@@ -83,7 +81,7 @@ export function ShortlistDialog({ open, onClose, candidates, matches, onConfirm 
                   onChange={() => toggle(candidate.id)}
                   label={<span className={styles.name}>{candidate.full_name}</span>}
                 />
-                <span>{score}</span>
+                <span>{score ?? 'Unavailable'}</span>
               </div>
             ))}
           </DialogContent>
@@ -91,7 +89,7 @@ export function ShortlistDialog({ open, onClose, candidates, matches, onConfirm 
             <Button appearance="secondary" onClick={onClose}>
               Cancel
             </Button>
-            <Button appearance="primary" disabled={confirming} onClick={confirm}>
+            <Button appearance="primary" disabled={confirming || selected.size === 0} onClick={confirm}>
               {confirming ? 'Updating...' : `Shortlist ${selected.size} Candidates`}
             </Button>
           </DialogActions>

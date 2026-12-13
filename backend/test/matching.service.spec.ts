@@ -95,28 +95,33 @@ describe('MatchingService', () => {
     expect(mockJobMatchRepo.findBestScoresPerCandidate).toHaveBeenCalled();
   });
 
-  it('should evaluate candidate match successfully and log timeline event', async () => {
+  it('returns a validated preview without overwriting the archive or recording a workflow event', async () => {
     (aiClient.aiGenerateJSON as any).mockResolvedValue(mockMatchResult);
 
     const dto = { candidate_id: 5, job_description_id: 2 };
     const result = await service.evaluateCandidateMatch(dto);
 
-    expect(result).toEqual(mockMatchResult);
+    expect(result).toEqual({ ...mockMatchResult, persistence: 'preview_only' });
     expect(mockCandidateRepo.findById).toHaveBeenCalledWith(5);
     expect(mockJobRepo.findById).toHaveBeenCalledWith(2);
-    expect(mockJobMatchRepo.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        candidate_id: 5,
-        job_description_id: 2,
-        match_percentage: 92,
-        matched_skills: ['TypeScript', 'Node.js', 'PostgreSQL'],
-      })
-    );
-    expect(mockTimelineRepo.create).toHaveBeenCalledWith({
-      candidate_id: 5,
-      event_type: 'jd_matched',
-      details: '92% match',
-    });
+    expect(mockJobMatchRepo.upsert).not.toHaveBeenCalled();
+    expect(mockTimelineRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed scores and does not write a match or timeline event', async () => {
+    vi.mocked(aiClient.aiGenerateJSON).mockResolvedValue({ ...mockMatchResult, matchPercentage: 900 });
+    await expect(service.evaluateCandidateMatch({ candidate_id: 5, job_description_id: 2 }))
+      .rejects.toThrow(BadGatewayException);
+    expect(mockJobMatchRepo.upsert).not.toHaveBeenCalled();
+    expect(mockTimelineRepo.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects matching when a profile has identifiers but no assessment evidence', async () => {
+    mockCandidateRepo.findById.mockResolvedValue({ id: 5, full_name: 'Fixture', github: 'https://github.com/fixture' });
+    await expect(service.evaluateCandidateMatch({ candidate_id: 5, job_description_id: 2 }))
+      .rejects.toThrow('Insufficient evidence');
+    expect(aiClient.aiGenerateJSON).not.toHaveBeenCalled();
+    expect(mockJobMatchRepo.upsert).not.toHaveBeenCalled();
   });
 
   it('should throw NotFoundException if candidate is not found', async () => {
@@ -176,26 +181,12 @@ describe('MatchingService', () => {
     });
   });
 
-  describe('batchEvaluateMatches', () => {
-    it('should evaluate matching for specified candidate IDs', async () => {
-      (aiClient.aiGenerateJSON as any).mockResolvedValue(mockMatchResult);
-
-      const result = await service.batchEvaluateMatches(2, { candidate_ids: [5], force: true });
-
-      expect(result.evaluated).toBe(1);
-      expect(result.totalCandidates).toBe(1);
-    });
-
-    it('should skip candidates already matched when force is false', async () => {
-      const result = await service.batchEvaluateMatches(2, { candidate_ids: [5], force: false });
-
-      expect(result.evaluated).toBe(0);
-      expect(result.totalCandidates).toBe(0);
-    });
-
-    it('should throw NotFoundException if JD not found for batch matching', async () => {
-      mockJobRepo.findById.mockResolvedValue(null);
-      await expect(service.batchEvaluateMatches(999, {})).rejects.toThrow(NotFoundException);
-    });
-  });
+  it.each([{ candidate_ids: [5], force: true }, { candidate_ids: [5], force: false }, {}])(
+    'blocks batch reevaluation before reading candidates or invoking the provider (%j)', async (input) => {
+      await expect(service.batchEvaluateMatches(2, input)).rejects.toMatchObject({ status: 503 });
+      expect(mockCandidateRepo.findAll).not.toHaveBeenCalled();
+      expect(aiClient.aiGenerateJSON).not.toHaveBeenCalled();
+      expect(mockJobMatchRepo.upsert).not.toHaveBeenCalled();
+    }
+  );
 });

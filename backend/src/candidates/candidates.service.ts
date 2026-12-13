@@ -74,6 +74,7 @@ export class CandidatesService {
 
     try {
       const updated = await this.candidateRepository.updateStatus(id, status);
+      if (updated?.id !== id || updated.status !== status) throw new Error('Candidate status update could not be confirmed.');
       if (!existing || existing.status?.toLowerCase() !== status.toLowerCase()) {
         try {
           await logTimelineEvent(id, 'status_changed', `Moved to ${status}`);
@@ -105,7 +106,8 @@ export class CandidatesService {
       }
 
       // 2. Perform bulk update
-      const updated = await this.candidateRepository.updateStatusMany(candidateIds, status);
+      const updated = (await this.candidateRepository.updateStatusMany(candidateIds, status))
+        .filter((candidate) => candidateIds.includes(candidate.id) && candidate.status === status);
 
       // 3. Conditionally log timeline events only for candidates whose status actually changed
       for (const candidate of updated) {

@@ -35,7 +35,7 @@ describe('email-service', () => {
     };
   });
 
-  it('should create pending log, send email via provider, mark as sent, and log timeline', async () => {
+  it('should create pending log, send email via provider, mark as sent, without claiming delivery', async () => {
     const result = await sendCandidateEmail(
       42,
       'assessment',
@@ -51,7 +51,7 @@ describe('email-service', () => {
       mockProvider
     );
 
-    expect(result).toEqual({ status: 'sent' });
+    expect(result).toEqual({ status: 'accepted' });
     expect(mockRepo.create).toHaveBeenCalledWith({
       candidate_id: 42,
       email_type: 'assessment',
@@ -91,7 +91,7 @@ describe('email-service', () => {
     expect(mockRepo.markAsFailed).toHaveBeenCalledWith(101, 'SMTP 550 User unknown');
   });
 
-  it('should handle thrown error from provider and record error message', async () => {
+  it('keeps a timed-out submission ambiguous and pending', async () => {
     mockProvider.sendEmail = vi.fn().mockRejectedValue(new Error('Network timeout'));
 
     const result = await sendCandidateEmail(
@@ -108,9 +108,24 @@ describe('email-service', () => {
     );
 
     expect(result).toEqual({
-      status: 'failed',
-      error: 'Network timeout',
+      status: 'ambiguous',
+      error: 'Provider outcome is unknown. Reconcile before retrying.',
     });
-    expect(mockRepo.markAsFailed).toHaveBeenCalledWith(101, 'Network timeout');
+    expect(mockRepo.markAsFailed).not.toHaveBeenCalled();
+    expect(mockProvider.sendEmail).toHaveBeenCalledTimes(1);
+  });
+  it('does not call a provider if the attempt write fails', async () => {
+    vi.mocked(mockRepo.create).mockRejectedValueOnce(new Error('DB unavailable'));
+    const result = await sendCandidateEmail(42, 'assessment', 'fixture@example.com', 'Fixture', undefined, mockRepo, mockProvider);
+    expect(result.status).toBe('failed');
+    expect(mockProvider.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('reports ambiguous outcome when acceptance cannot be persisted', async () => {
+    vi.mocked(mockRepo.markAsSent).mockRejectedValueOnce(new Error('DB unavailable'));
+    const result = await sendCandidateEmail(42, 'assessment', 'fixture@example.com', 'Fixture', undefined, mockRepo, mockProvider);
+    expect(result.status).toBe('ambiguous');
+    expect(mockProvider.sendEmail).toHaveBeenCalledTimes(1);
+    expect(mockRepo.markAsFailed).not.toHaveBeenCalled();
   });
 });

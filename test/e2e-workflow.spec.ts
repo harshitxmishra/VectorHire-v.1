@@ -1,3 +1,6 @@
+import { beforeAll as setFixtureSecret, afterAll as clearFixtureSecret, vi as fixtureEnv } from 'vitest';
+setFixtureSecret(() => fixtureEnv.stubEnv('OFFER_SIGNING_SECRET', 'synthetic-offer-secret'));
+clearFixtureSecret(() => fixtureEnv.unstubAllEnvs());
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   HIRING_STAGES,

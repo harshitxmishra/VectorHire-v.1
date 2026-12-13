@@ -1,5 +1,7 @@
+import { EMAIL_DISPATCH_RESTRICTED } from '@/lib/services/email-service';
 import {
   Controller,
+  ServiceUnavailableException,
   Post,
   Get,
   Body,
@@ -19,7 +21,6 @@ import { QueueService } from '../queue/queue.service';
 import { EmailService } from './email.service';
 import { SendEmailDto } from './dto/send-email.dto';
 import { EmailJobStatusResponse } from '../queue/email/email.types';
-import { resolveCorrelationId } from '../common/utils/correlation-id.util';
 
 export interface EnqueueEmailResponse {
   jobId: string;
@@ -50,28 +51,7 @@ export class EmailController {
     @Req() req: any,
     @Headers('x-correlation-id') correlationHeader?: string
   ): Promise<EnqueueEmailResponse> {
-    const correlationId = resolveCorrelationId(correlationHeader);
-    const enqueuedAt = new Date().toISOString();
-    const requestedBy = req.user?.id;
-
-    const job = await this.queueService.enqueueEmailSend({
-      candidateIds: dto.candidateIds,
-      type: dto.type,
-      force: dto.force,
-      assessmentTitle: dto.assessmentTitle,
-      assessmentDeadline: dto.assessmentDeadline,
-      assessmentUrl: dto.assessmentUrl,
-      recruiterName: dto.recruiterName,
-      correlationId,
-      enqueuedAt,
-      requestedBy,
-    });
-
-    return {
-      jobId: job.id ?? correlationId,
-      status: 'queued',
-      correlationId,
-    };
+    throw new ServiceUnavailableException(EMAIL_DISPATCH_RESTRICTED);
   }
 
   @Throttle({ default: { limit: 120, ttl: 60000 } })

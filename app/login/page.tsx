@@ -32,6 +32,8 @@ import {
 } from '@fluentui/react-icons';
 import { useAuth } from '@/lib/context/auth-context';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { SplitVLogo } from '@/components/os/SplitVLogo';
+import { AskAiBadges } from '@/components/os/AskAiBadges';
 
 const useStyles = makeStyles({
   root: {
@@ -40,18 +42,15 @@ const useStyles = makeStyles({
     alignItems: 'center',
     justifyContent: 'center',
     padding: tokens.spacingHorizontalL,
-    backgroundColor: tokens.colorNeutralBackground3,
-    backgroundImage: `
-      radial-gradient(circle at 20% 15%, ${tokens.colorBrandBackground2}, transparent 40%),
-      radial-gradient(circle at 80% 85%, ${tokens.colorBrandBackground2}, transparent 45%)
-    `,
+    backgroundColor: 'var(--bg-color)',
+    color: 'var(--text-color)',
   },
   card: {
     width: '100%',
     maxWidth: '440px',
-    backgroundColor: tokens.colorNeutralBackground1,
-    borderRadius: tokens.borderRadiusXLarge,
-    ...shorthands.border('1px', 'solid', tokens.colorNeutralStroke1),
+    backgroundColor: 'var(--card-bg)',
+    borderRadius: '12px',
+    ...shorthands.border('1px', 'solid', 'var(--border-color)'),
     boxShadow: tokens.shadow64,
     paddingTop: tokens.spacingVerticalXXL,
     paddingBottom: tokens.spacingVerticalXXL,
@@ -137,7 +136,7 @@ function getSafeRedirect(redirectParam: string | null): string {
 
 function LoginFormContent() {
   const styles = useStyles();
-  const { user, loading: authLoading, signInWithPassword, signUpWithPassword, signInWithDemo } = useAuth();
+  const { user, loading: authLoading, signInWithPassword, signUpWithPassword } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectTarget = getSafeRedirect(searchParams.get('redirect'));
@@ -214,25 +213,6 @@ function LoginFormContent() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDemoAccess = async () => {
-    setError(null);
-    setInfoMessage(null);
-    setLoading(true);
-
-    try {
-      const res = await signInWithDemo();
-      if (res.error) {
-        setError(res.error);
-      } else {
-        router.replace(redirectTarget);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo sign in failed.');
     } finally {
       setLoading(false);
     }
@@ -360,9 +340,9 @@ function LoginFormContent() {
         className={styles.demoButton}
         icon={<Bot24Regular />}
         disabled={loading}
-        onClick={handleDemoAccess}
+        onClick={() => router.push('/preview')}
       >
-        Continue with Demo Account (1-Click)
+        Open synthetic demo
       </Button>
 
       <Link href="/preview" className={styles.previewLinkButton}>
@@ -371,7 +351,7 @@ function LoginFormContent() {
       </Link>
 
       <Caption1 className={styles.footerText}>
-        Enterprise candidate pipelines protected with vector embeddings and end-to-end security.
+        Sign in with your recruiter account to select a workspace.
       </Caption1>
     </div>
   );
@@ -382,9 +362,73 @@ export default function LoginPage() {
 
   return (
     <div className={styles.root}>
-      <Suspense fallback={<Spinner size="medium" label="Loading VectorHire authentication..." />}>
-        <LoginFormContent />
-      </Suspense>
+      <div
+        style={{
+          width: '100%',
+          maxWidth: '1080px',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+          gap: '32px',
+          alignItems: 'center',
+        }}
+      >
+        <div
+          style={{
+            border: '1px solid var(--vh-border)',
+            borderRadius: '16px',
+            backgroundColor: 'var(--vh-surface)',
+            padding: '32px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '18px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <SplitVLogo size={34} />
+            <span className="font-mono-editorial" style={{ fontSize: '11px', fontWeight: 700, color: 'var(--vh-secondary)' }}>
+              VECTORHIRE // RECRUITING OS
+            </span>
+          </div>
+          <h1 style={{ fontSize: '40px', fontWeight: 800, lineHeight: 1.05, margin: 0 }}>
+            All your recruiting on <span style={{ color: 'var(--vh-primary-text)' }}>one platform</span>.
+          </h1>
+          <p className="font-hand" style={{ fontSize: '26px', fontWeight: 700, color: 'var(--vh-secondary)', margin: 0 }}>
+            Simple, efficient, evidence-driven.
+          </p>
+          <div style={{ display: 'grid', gap: '10px' }}>
+            {[
+              ['Living Database', 'Commit-pinned GitHub snapshots & parsed resumes'],
+              ['Match & Shortlist', 'Rubric-grounded scoring with cited file excerpts'],
+              ['Pipeline to Offer', '8-stage Kanban, Google Meet & HMAC offers'],
+            ].map(([title, sub]) => (
+              <div
+                key={title}
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--vh-border)',
+                  backgroundColor: 'var(--vh-bg)',
+                }}
+              >
+                <div style={{ fontSize: '13px', fontWeight: 700 }}>{title}</div>
+                <div style={{ fontSize: '12px', color: 'var(--vh-ink-muted)' }}>{sub}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', paddingTop: '8px' }}>
+            <Link href="/" className="link-line" style={{ fontSize: '12px', fontWeight: 600 }}>
+              ← Back to VectorHire Home
+            </Link>
+            <AskAiBadges compact />
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <Suspense fallback={<Spinner size="medium" label="Loading VectorHire authentication..." />}>
+            <LoginFormContent />
+          </Suspense>
+        </div>
+      </div>
     </div>
   );
 }

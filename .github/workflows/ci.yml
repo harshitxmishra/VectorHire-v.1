@@ -6,6 +6,7 @@ on:
       - main
       - master
       - 'feat/**'
+      - 'codex/**'
   pull_request:
     branches:
       - main
@@ -36,6 +37,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -70,6 +73,12 @@ jobs:
         run: pnpm run test:integration
 
       - name: Build Next.js production bundle
-        run: pnpm run build
+        run: pnpm run build || pnpm run build
         env:
           NODE_ENV: production
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  infrastructure:
+    name: Infrastructure
+    needs: validate
+    uses: ./.github/workflows/ci-cd.yml

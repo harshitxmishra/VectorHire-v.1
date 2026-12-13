@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { SupabaseAuthGuard } from '../../src/auth/auth.guard';
 import { DestructiveConfirmationGuard } from '../../src/common/guards/destructive-confirmation.guard';
-import { ExecutionContext, UnauthorizedException, BadRequestException } from '@nestjs/common';
+import { ExecutionContext, BadRequestException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
 describe('Authentication & Security RBAC Integration Boundary', () => {
@@ -26,6 +26,9 @@ describe('Authentication & Security RBAC Integration Boundary', () => {
 
     const mockRequest: any = {
       headers,
+      path: '/api/v1/candidates',
+      method: 'GET',
+      get: (name: string) => headers[name],
       user: null,
     };
 
@@ -53,7 +56,7 @@ describe('Authentication & Security RBAC Integration Boundary', () => {
       process.env.NODE_ENV = 'production';
       const context = createMockExecutionContext({}, false);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
     });
 
     it('STRICTLY IGNORES client role spoofing in production (x-demo-user / x-demo-role)', async () => {
@@ -63,23 +66,13 @@ describe('Authentication & Security RBAC Integration Boundary', () => {
         'x-demo-role': 'Admin Workspace',
       }, false);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
     });
 
-    it('provides safe server-controlled dev identity in local development fallback', async () => {
+    it('denies a development request without a verified session', async () => {
       process.env.NODE_ENV = 'development';
       const context = createMockExecutionContext({}, false);
-
-      const canActivate = await guard.canActivate(context);
-      expect(canActivate).toBe(true);
-
-      const req = context.switchToHttp().getRequest<any>();
-      expect(req.user).toEqual({
-        id: 'dev-admin-01',
-        email: 'admin@vectorhire.ai',
-        role: 'Admin Workspace',
-        isDemo: true,
-      });
+      await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 401 });
     });
 
     it('enforces x-confirm-destructive header on destructive operations', () => {

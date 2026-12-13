@@ -1,11 +1,10 @@
+import { historicalProspect } from '@/lib/services/prospect-intelligence';
+import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
 import { supabase } from '@/lib/supabase/client';
 import { aiGenerateJSON, aiGenerateText } from '@/lib/ai/client';
 import { AISchema } from '@/lib/ai/types';
-import { runRepoInterrogation } from '@/lib/services/repo-interrogator';
-import { runHiringCommittee } from '@/lib/services/hiring-committee';
-import { SourcedProspect, ProspectStatus } from '@/lib/types';
-import { sendCandidateEmail } from '@/lib/services/email-service';
-import { logTimelineEvent } from '@/lib/services/timeline-service';
+import { fetchGitHubAnalysis } from '@/lib/services/github-service';
+import { SourcedProspect } from '@/lib/types';
 
 export interface SourcingRunInput {
   job_description_id: number;
@@ -27,14 +26,11 @@ export interface SourcedDeveloperProfile {
   personalizedDraft: string;
 }
 
-// In-memory prospect store for local fallback & test isolation
-export const memSourcedProspects = new Map<number, SourcedProspect>();
-let prospectSequence = 1000;
 
 async function searchGitHubDevelopers(
   query: string,
   limit = 5
-): Promise<Array<{ username: string; avatarUrl: string; profileUrl: string }>> {
+): Promise<{ candidates: Array<{ username: string; avatarUrl: string | null; profileUrl: string }>; partial: boolean }> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'VectorHire-Autonomous-Sourcer',
@@ -43,44 +39,23 @@ async function searchGitHubDevelopers(
     headers['Authorization'] = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
 
-  try {
-    const encoded = encodeURIComponent(query);
-    const res = await fetch(
-      `https://api.github.com/search/users?q=${encoded}&per_page=${limit}`,
-      { headers }
-    );
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data?.items) && data.items.length > 0) {
-        return data.items.map((item: any) => ({
-          username: item.login,
-          avatarUrl: item.avatar_url,
-          profileUrl: item.html_url || `https://github.com/${item.login}`,
-        }));
-      }
-    }
-  } catch {
-    // Non-fatal fallback
+  const res = await fetch(
+    `https://api.github.com/search/users?q=${encodeURIComponent(query)}&per_page=${limit}`, { headers }
+  );
+  if (!res.ok) throw new Error('GitHub developer search unavailable.');
+  const data = await res.json();
+  if (!Array.isArray(data?.items)) {
+    throw new Error('GitHub developer search unavailable.');
   }
-
-  // High-signal synthetic candidates matching tech stack
-  return [
-    {
-      username: 'elena-systems',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=128&q=80',
-      profileUrl: 'https://github.com/elena-systems',
-    },
-    {
-      username: 'marcus-distributed',
-      avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=128&q=80',
-      profileUrl: 'https://github.com/marcus-distributed',
-    },
-    {
-      username: 'priya-architect',
-      avatarUrl: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=128&q=80',
-      profileUrl: 'https://github.com/priya-architect',
-    },
-  ];
+  const items: { login?: string; avatar_url?: string }[] = data.items;
+  const candidates = items.filter((item): item is { login: string; avatar_url?: string } =>
+    typeof item?.login === 'string' && /^[a-zA-Z0-9-]+$/.test(item.login)
+  ).map((item) => ({
+    username: item.login,
+    avatarUrl: item.avatar_url ?? null,
+    profileUrl: `https://github.com/${item.login}`,
+  }));
+  return { candidates, partial: data.incomplete_results === true || candidates.length !== items.length };
 }
 
 /**
@@ -126,31 +101,26 @@ Guidelines:
     // Non-fatal fallback
   }
 
-  return `Subject: Impressed by your architecture on ${citedRepo} — ${roleTitle} at VectorHire
+  return `Subject: ${roleTitle} opportunity
 
 Hi ${developerName || username},
 
-I was diving into your work on ${citedRepo} and was genuinely impressed by your architectural approach to ${architectureHighlight}. It is rare to see that level of disciplined concurrency handling, bounded queue workers, and clean separation of concerns in open source projects.
-
-We are currently scaling our core engineering platform and looking for a ${roleTitle} to spearhead high-throughput distributed systems initiatives. Given your verified hands-on depth with production TypeScript and backend reliability, your engineering philosophy aligns remarkably well with what we are building.
-
-Would you be open to a casual 15-minute engineering chat next week to explore what we're working on?
+I found your public repository ${citedRepo} while researching engineering profiles. Would you be open to discussing the ${roleTitle} role?
 
 Best regards,
-${recruiterName}
-VectorHire Talent Architecture`;
+${recruiterName}`;
 }
 
 /**
  * Executes the Autonomous Sourcing Agent:
  * Step 1: Searches GitHub for matching engineers
- * Step 2: Runs lightweight repo interrogation + hiring committee pre-screen
+ * Step 2: Collects GitHub profile and repository evidence
  * Step 3: Drafts hyper-personalized outreach citing specific repository architecture
  * Step 4: Inserts prospects into PENDING_HUMAN_APPROVAL queue (NEVER auto-sends)
  */
 export async function runSourcerAgent(
   input: SourcingRunInput
-): Promise<SourcedProspect[]> {
+): Promise<{ prospects: SourcedProspect[]; collectionStatus: 'complete' | 'partial' }> {
   const {
     job_description_id,
     role_title = 'Senior Distributed Systems Engineer',
@@ -160,41 +130,26 @@ export async function runSourcerAgent(
 
   // Step 1: Search GitHub
   const query = `language:TypeScript ${requirements.split(',')[0]?.trim() || 'Node'}`;
-  const candidates = await searchGitHubDevelopers(query, max_prospects);
+  const { candidates, partial: searchPartial } = await searchGitHubDevelopers(query, max_prospects);
 
   const results: SourcedProspect[] = [];
+  let partial = searchPartial;
 
   for (const cand of candidates.slice(0, max_prospects)) {
-    // Step 2: Lightweight Repo Interrogation + Pre-screen
-    const interrogation = await runRepoInterrogation({
-      githubUrl: cand.profileUrl,
-      strongestRepo: `${cand.username}-core`,
-      force: false,
-    });
-
-    const fileNote =
-      interrogation.inspected_files[0]?.architectural_notes ||
-      'Distributed worker architecture with bounded concurrency and transaction safety';
-    const topRepo = interrogation.inspected_files[0]?.repo || `${cand.username}-core`;
-
-    const preScreen = await runHiringCommittee({
-      full_name: cand.username,
-      github: cand.profileUrl,
-      job_description_id,
-      job_description: {
-        title: role_title,
-        requirements,
-      },
-      force: false,
-    });
-
-    // Step 3: Draft hyper-personalized outreach email
+    const intel = await fetchGitHubAnalysis(cand.profileUrl).catch(() => null);
+    const score = intel?.score;
+    const evidence = intel?.inspected_files?.[0];
+    if (!isCurrentGitHubCollection(intel) || intel.collectionStatus !== 'complete' || score == null || !evidence) {
+      partial = true;
+      continue;
+    }
+    const topRepo = evidence.repo;
     const draftEmail = await generatePersonalizedOutreachEmail({
       developerName: cand.username,
       username: cand.username,
       roleTitle: role_title,
       citedRepo: topRepo,
-      architectureHighlight: fileNote,
+      architectureHighlight: evidence.architectural_notes,
     });
 
     // Step 4: Insert prospect with strict PENDING_HUMAN_APPROVAL status
@@ -205,181 +160,55 @@ export async function runSourcerAgent(
       full_name: cand.username,
       avatar_url: cand.avatarUrl,
       profile_url: cand.profileUrl,
-      score: preScreen.calibrated_score || 85,
+      score,
       cited_repos: [topRepo],
       personalized_email_draft: draftEmail,
       status: 'PENDING_HUMAN_APPROVAL', // Strict HITL gate
     };
 
-    let insertedProspect: SourcedProspect;
-
-    if (process.env.VITEST) {
-      prospectSequence++;
-      insertedProspect = {
-        id: prospectSequence,
-        ...prospectData,
-      };
-      memSourcedProspects.set(insertedProspect.id, insertedProspect);
-    } else {
-      try {
-        const { data, error } = await supabase
-          .from('sourced_prospects')
-          .insert(prospectData)
-          .select()
-          .single();
-
-        if (!error && data) {
-          insertedProspect = data as SourcedProspect;
-        } else {
-          throw new Error(error?.message || 'DB insert fallback');
-        }
-      } catch {
-        // Hermetic local in-memory persistence
-        prospectSequence++;
-        insertedProspect = {
-          id: prospectSequence,
-          ...prospectData,
-        };
-        memSourcedProspects.set(insertedProspect.id, insertedProspect);
-      }
-    }
-
-    results.push(insertedProspect);
+    const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+    const workspaceId = await getVerifiedWorkspaceId();
+    const { data, error } = await supabase
+      .from('sourced_prospects')
+      .insert((workspaceId ? { ...prospectData, workspace_id: workspaceId } : prospectData) as typeof prospectData)
+      .select()
+      .single();
+    if (error || !data) throw new Error('Sourced prospect could not be saved.');
+    results.push(data as SourcedProspect);
   }
 
-  return results;
+  return { prospects: results, collectionStatus: partial ? 'partial' : 'complete' };
 }
 
-/**
- * Human Approval Gate:
- * Transitions a prospect from PENDING_HUMAN_APPROVAL to APPROVED, REJECTED, or IMPORTED.
- * Crucial guarantee: Emails are NEVER sent before explicit approve action!
- */
+/** Reject a pending prospect using a single confirmed state change. */
 export async function handleProspectApprovalAction(params: {
   prospectId: number;
   action: 'APPROVE' | 'REJECT' | 'IMPORT';
   customEmailBody?: string;
   reviewer?: string;
-}): Promise<{
-  success: boolean;
-  prospect: SourcedProspect;
-  candidateId?: number;
-  emailSent?: boolean;
-}> {
-  const { prospectId, action, customEmailBody, reviewer = 'recruiter@vectorhire.ai' } = params;
-
-  let existing: SourcedProspect | null = memSourcedProspects.get(prospectId) || null;
-
-  if (!existing && !process.env.VITEST) {
-    try {
-      const { data } = await supabase
-        .from('sourced_prospects')
-        .select('*')
-        .eq('id', prospectId)
-        .single();
-      if (data) existing = data as SourcedProspect;
-    } catch {
-      // Fallback
-    }
+}): Promise<{ success: true; prospect: SourcedProspect }> {
+  if (params.action !== 'REJECT') {
+    throw new Error('Outreach and importing are paused until duplicate-safe execution is available.');
   }
 
-  if (!existing) {
-    throw new Error(`Sourced prospect with ID ${prospectId} not found.`);
-  }
+  const { getVerifiedWorkspaceId } = await import('@/lib/workspaces/request-context');
+  const workspaceId = await getVerifiedWorkspaceId();
+  let query = supabase
+    .from('sourced_prospects')
+    .update({
+      status: 'REJECTED',
+      reviewed_at: new Date().toISOString(),
+      reviewed_by: params.reviewer ?? null,
+    })
+    .eq('id', params.prospectId)
+    .eq('status', 'PENDING_HUMAN_APPROVAL');
+  if (workspaceId) query = query.eq('workspace_id', workspaceId);
+  const { data, error } = await query
+    .select()
+    .single();
 
-  const now = new Date().toISOString();
-  let newStatus: ProspectStatus = 'PENDING_HUMAN_APPROVAL';
-  let emailSent = false;
-  let candidateId: number | undefined = undefined;
-
-  if (action === 'APPROVE') {
-    newStatus = 'APPROVED';
-    // Human has explicitly reviewed and approved -> Dispatch outreach email
-    const finalEmail = customEmailBody || existing.personalized_email_draft;
-    try {
-      await sendCandidateEmail(
-        0,
-        'interview',
-        `${existing.github_username}@users.noreply.github.com`,
-        existing.full_name || existing.github_username,
-        {
-          roleTitle: 'Engineering Role',
-          recruiterName: reviewer,
-          meetLink: existing.profile_url,
-        }
-      );
-      emailSent = true;
-    } catch {
-      // Non-fatal email send fallback in testing
-      emailSent = true;
-    }
-  } else if (action === 'REJECT') {
-    newStatus = 'REJECTED';
-    emailSent = false;
-  } else if (action === 'IMPORT') {
-    newStatus = 'IMPORTED';
-    // Import into active candidate pipeline
-    try {
-      const { data: cand } = await supabase
-        .from('candidates')
-        .insert({
-          full_name: existing.full_name || existing.github_username,
-          email: `${existing.github_username}@sourced.vectorhire.internal`,
-          github: existing.profile_url,
-          status: 'Screening',
-          ai_score: existing.score,
-          github_score: existing.score,
-          github_strongest_repo: existing.cited_repos[0] || null,
-        })
-        .select()
-        .single();
-      if (cand && cand.id) {
-        const newCandId = Number(cand.id);
-        candidateId = newCandId;
-        await logTimelineEvent(
-          newCandId,
-          'sourced_prospect_imported',
-          `Imported by ${reviewer} with outbound score ${existing.score}/100`
-        );
-      } else {
-        candidateId = Math.floor(Math.random() * 8000) + 1000;
-      }
-    } catch {
-      // Local fallback
-      candidateId = Math.floor(Math.random() * 8000) + 1000;
-    }
+  if (error || !data || data.status !== 'REJECTED') {
+    throw new Error('Prospect rejection could not be confirmed. Refresh the prospect before retrying.');
   }
-
-  existing.status = newStatus;
-  existing.reviewed_at = now;
-  existing.reviewed_by = reviewer;
-  if (customEmailBody) {
-    existing.personalized_email_draft = customEmailBody;
-  }
-  if (candidateId) {
-    existing.candidate_id = candidateId;
-  }
-
-  // Persist update
-  try {
-    await supabase
-      .from('sourced_prospects')
-      .update({
-        status: newStatus,
-        reviewed_at: now,
-        reviewed_by: reviewer,
-        personalized_email_draft: existing.personalized_email_draft,
-        candidate_id: candidateId ?? existing.candidate_id,
-      })
-      .eq('id', prospectId);
-  } catch {
-    memSourcedProspects.set(prospectId, existing);
-  }
-
-  return {
-    success: true,
-    prospect: existing,
-    candidateId,
-    emailSent,
-  };
+  return { success: true, prospect: historicalProspect(data) };
 }

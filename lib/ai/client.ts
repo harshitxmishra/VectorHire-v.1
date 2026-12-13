@@ -1,5 +1,7 @@
 import { AIGenerateJSONInput, AIGenerateTextInput, AIProviderError } from '@/lib/ai/types';
 import { getProviderChain } from '@/lib/ai/providers';
+import { matchesAISchema } from '@/lib/ai/validation';
+import { consumeWorkspaceQuota } from '@/lib/workspaces/quota';
 
 const MAX_RETRIES_PER_PROVIDER = 2;
 const BASE_BACKOFF_MS = 500;
@@ -10,12 +12,13 @@ function sleep(ms: number) {
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, providerName: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
   return Promise.race([
     promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new AIProviderError(`${providerName} timed out.`, providerName, true)), ms)
-    ),
-  ]);
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new AIProviderError(`${providerName} timed out.`, providerName, true)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -38,6 +41,7 @@ async function withFallback<T>(run: (provider: ReturnType<typeof getProviderChai
 
   for (const provider of chain) {
     for (let attempt = 0; attempt <= MAX_RETRIES_PER_PROVIDER; attempt++) {
+      await consumeWorkspaceQuota('ai');
       try {
         return await withTimeout(run(provider), REQUEST_TIMEOUT_MS, provider.name);
       } catch (err) {
@@ -61,8 +65,17 @@ async function withFallback<T>(run: (provider: ReturnType<typeof getProviderChai
   throw new Error(message);
 }
 
-export async function aiGenerateJSON<T = unknown>(input: AIGenerateJSONInput): Promise<T> {
-  return withFallback((provider) => provider.generateJSON<T>(input));
+export async function aiGenerateJSON<T = unknown>(
+  input: AIGenerateJSONInput,
+  validate?: (value: T) => boolean,
+): Promise<T> {
+  return withFallback(async (provider) => {
+    const result = await provider.generateJSON<T>(input);
+    if (!matchesAISchema(result, input.schema) || (validate && !validate(result))) {
+      throw new AIProviderError('Provider returned an invalid structured result.', provider.name, false);
+    }
+    return result;
+  });
 }
 
 export async function aiGenerateText(input: AIGenerateTextInput): Promise<string> {

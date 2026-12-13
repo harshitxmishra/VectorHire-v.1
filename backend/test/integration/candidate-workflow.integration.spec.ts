@@ -10,7 +10,6 @@ import { EmailLogRepository } from '@/lib/repositories/email-log-repository';
 import { TimelineRepository } from '@/lib/repositories/timeline-repository';
 import { NotFoundException } from '@nestjs/common';
 import { Candidate, Interview, EmailLog, TimelineEvent } from '@/lib/types';
-import * as emailDomain from '@/lib/services/email-service';
 import * as interviewDomain from '@/lib/services/interview-service';
 
 describe('Phase 6.4 Candidate Workflow & Isolation Integration', () => {
@@ -184,15 +183,8 @@ describe('Phase 6.4 Candidate Workflow & Isolation Integration', () => {
       expect(list[0].interviewer_name).toBe('Lead Architect');
     });
 
-    it('dispatches assessment email and retrieves email logs', async () => {
-      vi.spyOn(emailDomain, 'sendCandidateEmail').mockResolvedValue({ status: 'sent' });
-
-      const emailResponse = await emailService.sendEmails({
-        candidateIds: [101],
-        type: 'assessment',
-        assessmentTitle: 'System Design Test',
-      });
-      expect(emailResponse.sent).toBe(1);
+    it('keeps email history available while blocking assessment dispatch', async () => {
+      await expect(emailService.sendEmails({ candidateIds: [101], type: 'assessment' })).rejects.toThrow('paused');
 
       const logs = await emailService.getLogsByCandidateId(101);
       expect(logs).toHaveLength(1);
@@ -263,18 +255,9 @@ describe('Phase 6.4 Candidate Workflow & Isolation Integration', () => {
       const shortlistedCandidate = await candidatesService.updateStatus(101, 'Shortlisted');
       expect(shortlistedCandidate.status).toBe('Shortlisted');
 
-      // 4. Communication: Send technical assessment
-      vi.spyOn(emailDomain, 'sendCandidateEmail').mockResolvedValue({ status: 'sent' });
-      const emailResult = await emailService.sendEmails({
-        candidateIds: [101],
-        type: 'assessment',
-        assessmentTitle: 'System Design Assessment',
-      });
-      expect(emailResult.sent).toBe(1);
-
-      // 5. Candidate status progression: Assessment Sent
-      const assessmentCandidate = await candidatesService.updateStatus(101, 'Assessment Sent');
-      expect(assessmentCandidate.status).toBe('Assessment Sent');
+      // Dispatch is restricted and must not advance the candidate.
+      await expect(emailService.sendEmails({ candidateIds: [101], type: 'assessment' })).rejects.toThrow('paused');
+      expect(shortlistedCandidate.status).toBe('Shortlisted');
 
       // 6. Interview scheduling: Schedule technical interview
       vi.spyOn(interviewDomain, 'createInterview').mockResolvedValue(interviewA);
@@ -288,7 +271,12 @@ describe('Phase 6.4 Candidate Workflow & Isolation Integration', () => {
       expect(scheduledInterview.status).toBe('scheduled');
 
       // 7. Complete interview & extend offer
-      const completedInterview = await interviewsService.updateStatus(501, 'completed');
+      mockInterviewRepo.updateStatus.mockImplementation(async (id: number, status: string) => {
+        expect(id).toBe(501);
+        expect(status).toBe('completed');
+        return { ...interviewA, status };
+      });
+      const completedInterview = await interviewsService.updateStatus(501, { status: 'completed' });
       expect(completedInterview.status).toBe('completed');
 
       const hiredCandidate = await candidatesService.updateStatus(101, 'Hired');

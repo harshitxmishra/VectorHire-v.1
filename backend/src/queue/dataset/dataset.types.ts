@@ -1,4 +1,5 @@
 export interface DatasetImportJobData {
+  workspaceId?: string;
   uploadId: string;
   datasetName: string;
   uploadedBy: string | null;

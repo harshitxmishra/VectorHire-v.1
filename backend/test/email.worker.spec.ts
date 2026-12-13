@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { EmailWorker } from '../src/queue/email/email.worker';
 import { EmailService } from '../src/email/email.service';
-import { Job } from 'bullmq';
+import { Job, UnrecoverableError } from 'bullmq';
 import { EmailJobData, EmailJobResult } from '../src/queue/email/email.types';
 
 // Mock BullMQ Worker
@@ -13,6 +13,7 @@ const mockWorkerInstance = {
 
 vi.mock('bullmq', () => {
   return {
+    UnrecoverableError: class UnrecoverableError extends Error {},
     Worker: vi.fn().mockImplementation((name, processor, opts) => {
       (mockWorkerInstance as any)._name = name;
       (mockWorkerInstance as any)._processor = processor;
@@ -56,7 +57,7 @@ describe('EmailWorker', () => {
     expect(mockWorkerInstance.on).toHaveBeenCalledWith('error', expect.any(Function));
   });
 
-  it('should process email job successfully and return EmailJobResult', async () => {
+  it('does not complete from an unsupported legacy send result', async () => {
     const jobData: EmailJobData = {
       candidateIds: [10, 20],
       type: 'assessment',
@@ -84,25 +85,11 @@ describe('EmailWorker', () => {
       ],
     });
 
-    const result = await worker.processJob(mockJob);
-
-    expect(result).toEqual({
-      sent: 1,
-      failed: 0,
-      skipped: 1,
-      total: 2,
-      results: [
-        { candidateId: 10, status: 'sent' },
-        { candidateId: 20, status: 'skipped', error: 'Already sent.' },
-      ],
-      correlationId: 'email-corr-123',
-      processedAt: expect.any(String),
-    });
-
-    expect(mockEmailService.sendEmails).toHaveBeenCalledWith(jobData);
+    await expect(worker.processJob(mockJob)).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(mockEmailService.sendEmails).toHaveBeenCalledTimes(1);
   });
 
-  it('should rethrow errors during processing for BullMQ retry handling', async () => {
+  it('fails provider timeouts without scheduling retry', async () => {
     const jobData: EmailJobData = {
       candidateIds: [10],
       type: 'offer',
@@ -119,7 +106,8 @@ describe('EmailWorker', () => {
 
     mockEmailService.sendEmails.mockRejectedValue(new Error('SMTP Connection timeout'));
 
-    await expect(worker.processJob(mockJob)).rejects.toThrow('SMTP Connection timeout');
+    await expect(worker.processJob(mockJob)).rejects.toBeInstanceOf(UnrecoverableError);
+    expect(mockEmailService.sendEmails).toHaveBeenCalledTimes(1);
   });
 
   it('should close worker and redis client on application shutdown', async () => {

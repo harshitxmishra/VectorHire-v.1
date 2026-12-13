@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Avatar,
   Button,
@@ -19,6 +19,8 @@ import {
 } from '@fluentui/react-components';
 import {
   Dismiss12Regular,
+  Dismiss20Regular,
+  Grid20Regular,
   SearchRegular,
   SignOut20Regular,
   Settings20Regular,
@@ -28,6 +30,11 @@ import {
 import { useThemeMode } from '@/app/providers';
 import { useAuth } from '@/lib/context/auth-context';
 import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { SplitVLogo } from '@/components/os/SplitVLogo';
+import { VECTORHIRE_APPS } from '@/components/os/VectorHireApps';
+import { getAppIcon } from '@/components/os/OdooAppLauncher';
+import { AskAiBadges } from '@/components/os/AskAiBadges';
 
 const useStyles = makeStyles({
   root: {
@@ -60,21 +67,24 @@ const useStyles = makeStyles({
     minWidth: 'fit-content',
   },
   pageTitle: {
+    fontFamily: 'var(--font-condensed), "Sofia Sans Condensed", sans-serif',
     color: tokens.colorNeutralForeground1,
-    fontSize: '14px',
-    fontWeight: 650,
-    letterSpacing: '-0.01em',
+    fontSize: '20px',
+    fontWeight: 800,
+    letterSpacing: '0.01em',
+    textTransform: 'uppercase',
   },
   metaBadge: {
-    fontSize: '11px',
+    fontFamily: 'var(--font-mono), "Spline Sans Mono", monospace',
+    fontSize: '10px',
     color: tokens.colorNeutralForeground3,
-    backgroundColor: tokens.colorNeutralBackground3,
-    paddingLeft: '6px',
-    paddingRight: '6px',
-    paddingTop: '2px',
-    paddingBottom: '2px',
-    borderRadius: tokens.borderRadiusSmall,
-    border: `1px solid ${tokens.colorNeutralStroke3}`,
+    backgroundColor: tokens.colorNeutralBackground4,
+    paddingLeft: '10px',
+    paddingRight: '10px',
+    paddingTop: '3px',
+    paddingBottom: '3px',
+    borderRadius: '9999px',
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
   },
   searchContainer: {
     flex: 1,
@@ -172,28 +182,61 @@ const useStyles = makeStyles({
 
 export function Navbar() {
   const styles = useStyles();
+  const pathname = usePathname();
+  const router = useRouter();
   const { mode, setMode } = useThemeMode();
   const { user, signOut, workspaceName } = useAuth();
   const [searchValue, setSearchValue] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
   const displayName = user?.name || 'Recruiting Admin';
   const displayRole = user?.role || 'Talent Operations';
+  const activeApp = VECTORHIRE_APPS.find(
+    (app) => pathname === app.href || (app.href !== '/dashboard' && pathname.startsWith(app.href))
+  );
+  const matchingApps = searchValue.trim()
+    ? VECTORHIRE_APPS.filter(
+        (a) =>
+          a.label.toLowerCase().includes(searchValue.trim().toLowerCase()) ||
+          a.shortDesc.toLowerCase().includes(searchValue.trim().toLowerCase())
+      )
+    : [];
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
+    <>
     <nav className={styles.root}>
       <div className={styles.leftSection}>
         <div className={styles.titleBlock}>
-          <span className={styles.pageTitle}>Talent Intelligence</span>
+          <span className={styles.pageTitle}>{activeApp?.label || 'VectorHire OS'}</span>
           <span className={styles.metaBadge}>{workspaceName || 'Live Workspace'}</span>
         </div>
 
-        <div className={styles.searchContainer}>
+        <div className={styles.searchContainer} style={{ position: 'relative' }}>
           <Input
+            ref={searchRef}
             className={styles.searchInput}
             contentBefore={<SearchRegular style={{ fontSize: '15px' }} />}
-            placeholder="Search candidates, skills, campaigns..."
+            placeholder="Jump to OS app (Candidates, Evidence, Sourcing)..."
             value={searchValue}
-            onChange={(e, data) => setSearchValue(data.value)}
+            onChange={(_, data) => setSearchValue(data.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && matchingApps.length > 0) {
+                router.push(matchingApps[0].href);
+                setSearchValue('');
+              }
+            }}
             contentAfter={
               searchValue ? (
                 <Button
@@ -207,10 +250,76 @@ export function Navbar() {
               )
             }
           />
+          {matchingApps.length > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 'calc(100% + 6px)',
+                left: 0,
+                right: 0,
+                zIndex: 50,
+                backgroundColor: 'var(--vh-surface)',
+                border: '1px solid var(--vh-border)',
+                borderRadius: '12px',
+                boxShadow: '0 16px 32px rgba(0,0,0,0.16)',
+                padding: '6px',
+                display: 'grid',
+                gap: '4px',
+              }}
+            >
+              {matchingApps.slice(0, 6).map((app) => (
+                <Link
+                  key={app.id}
+                  href={app.href}
+                  onClick={() => setSearchValue('')}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    fontSize: '12px',
+                    color: 'var(--vh-ink)',
+                  }}
+                >
+                  <span style={{ color: app.color, display: 'inline-flex' }}>{getAppIcon(app.id)}</span>
+                  <span style={{ fontWeight: 700 }}>{app.label}</span>
+                  <span style={{ color: 'var(--vh-ink-muted)', fontSize: '11px' }}>{app.badge}</span>
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
       <div className={styles.rightSection}>
+        <div
+          className="font-mono-editorial"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '4px 10px',
+            borderRadius: '9999px',
+            border: '1px solid var(--vh-border)',
+            backgroundColor: 'var(--vh-surface-muted)',
+            fontSize: '10px',
+            letterSpacing: '0.06em',
+            color: 'var(--vh-ink)',
+          }}
+        >
+          <span
+            style={{
+              width: '7px',
+              height: '7px',
+              borderRadius: '9999px',
+              backgroundColor: 'var(--vh-secondary)',
+              animation: 'pulse-subtle 2s infinite',
+            }}
+          />
+          <span>OS ONLINE</span>
+        </div>
+
         <Tooltip content={mode === 'light' ? 'Switch to Dark mode' : 'Switch to Light mode'} relationship="label">
           <button
             className={styles.themeButton}
@@ -220,6 +329,27 @@ export function Navbar() {
             {mode === 'light' ? <WeatherMoon20Regular /> : <WeatherSunny20Regular />}
           </button>
         </Tooltip>
+
+        <button
+          onClick={() => setMenuOpen(true)}
+          aria-label="Open VectorHire OS App Launcher"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '6px 12px',
+            borderRadius: '10px',
+            border: '1px solid var(--vh-primary)',
+            backgroundColor: 'var(--vh-primary)',
+            color: '#ffffff',
+            fontSize: '12px',
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          <Grid20Regular style={{ fontSize: '15px' }} />
+          <span>APPS</span>
+        </button>
 
         <Menu>
           <MenuTrigger disableButtonEnhancement>
@@ -261,5 +391,132 @@ export function Navbar() {
         </Menu>
       </div>
     </nav>
+
+    {menuOpen && (
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 100,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          backgroundColor: 'var(--vh-bg)',
+          color: 'var(--vh-ink)',
+          overflowY: 'auto',
+          padding: '28px 40px',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderBottom: '1px solid var(--vh-border)',
+            paddingBottom: '18px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <SplitVLogo size={34} />
+            <div>
+              <div style={{ fontWeight: 800, fontSize: '18px' }}>VectorHire OS</div>
+              <div className="font-mono-editorial" style={{ fontSize: '10px', color: 'var(--vh-ink-muted)' }}>
+                {workspaceName || 'LIVE WORKSPACE'}
+              </div>
+            </div>
+          </div>
+
+          <button
+            onClick={() => setMenuOpen(false)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              fontSize: '12px',
+              fontWeight: 700,
+              padding: '8px 16px',
+              borderRadius: '10px',
+              border: '1px solid var(--vh-border)',
+              backgroundColor: 'var(--vh-surface)',
+              color: 'var(--vh-ink)',
+              cursor: 'pointer',
+            }}
+          >
+            <span>CLOSE</span>
+            <Dismiss20Regular />
+          </button>
+        </div>
+
+        <div style={{ maxWidth: '1120px', width: '100%', margin: '28px auto' }}>
+          <div className="font-mono-editorial" style={{ fontSize: '11px', color: 'var(--vh-secondary)', fontWeight: 700, marginBottom: '16px' }}>
+            SWITCH VECTORHIRE APPLICATION
+          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))',
+              gap: '14px',
+            }}
+          >
+            {VECTORHIRE_APPS.map((app) => (
+              <Link
+                key={app.id}
+                href={app.href}
+                onClick={() => setMenuOpen(false)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '12px',
+                  padding: '16px',
+                  borderRadius: '14px',
+                  border: pathname === app.href ? `2px solid ${app.color}` : '1px solid var(--vh-border)',
+                  backgroundColor: 'var(--vh-surface)',
+                  textDecoration: 'none',
+                  color: 'var(--vh-ink)',
+                }}
+              >
+                <div
+                  style={{
+                    width: '42px',
+                    height: '42px',
+                    borderRadius: '12px',
+                    backgroundColor: app.bgTint,
+                    color: app.color,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  {getAppIcon(app.id)}
+                </div>
+                <div>
+                  <div style={{ fontSize: '14px', fontWeight: 700 }}>{app.label}</div>
+                  <div style={{ fontSize: '10px', color: 'var(--vh-ink-muted)' }}>{app.badge}</div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+
+        <div
+          style={{
+            paddingTop: '16px',
+            borderTop: '1px solid var(--vh-border)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '12px',
+            fontSize: '12px',
+            color: 'var(--vh-ink-muted)',
+          }}
+        >
+          <span>{displayName} · {displayRole}</span>
+          <AskAiBadges compact />
+        </div>
+      </div>
+    )}
+    </>
   );
 }

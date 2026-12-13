@@ -67,7 +67,8 @@ export function ScheduleInterviewDrawer({
           duration_minutes: duration,
         }),
       });
-      await safeParseApiResponse(res);
+      const result = await safeParseApiResponse<{ id?: number; booking_status?: string }>(res);
+      if (!result.id || result.booking_status !== 'local_alternative') throw new Error('Could not confirm the local interview record.');
 
       onScheduled();
       onClose();

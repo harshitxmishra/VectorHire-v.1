@@ -1,4 +1,5 @@
 'use client';
+import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 
 import { MainLayout } from '@/components/layout/main-layout';
 import {
@@ -16,7 +17,7 @@ import { ChartContainer } from '@/components/ui/chart-container';
 import CandidateInsightsDrawer from '@/components/ai/CandidateInsightsDrawer';
 import { useAppData } from '@/lib/hooks/use-app-data';
 import { useCallback, useEffect, useState } from 'react';
-import { Candidate, AIEvaluationResult, JobDescription, JobMatchResult } from '@/lib/types';
+import { Candidate, AIEvaluationResult, JobDescription } from '@/lib/types';
 import { Textarea, Tag } from '@fluentui/react-components';
 import { fetchWithAuth } from '@/lib/utils/api-client';
 
@@ -248,12 +249,12 @@ const useStyles = makeStyles({
 });
 
 type EvaluationStatus = 'not_evaluated' | 'evaluating' | 'evaluated' | 'error';
-type MatchStatus = 'not_matched' | 'matching' | 'matched' | 'error';
+type MatchPreview = { status: 'matching' | 'error' } | { status: 'matched'; result: ResumeMatchResult };
 
 export default function AIEvaluationPage() {
   const styles = useStyles();
   const { candidates, loading, error } = useAppData();
-  const topCandidates = [...candidates].sort((a, b) => b.ai_score - a.ai_score).slice(0, 8);
+  const topCandidates = [...candidates].sort((a, b) => (b.ai_score ?? -1) - (a.ai_score ?? -1)).slice(0, 8);
 
   const [evaluations, setEvaluations] = useState<Record<number, AIEvaluationResult>>({});
   const [evaluationStatus, setEvaluationStatus] = useState<Record<number, EvaluationStatus>>({});
@@ -263,8 +264,7 @@ export default function AIEvaluationPage() {
 
   const [jobDescriptions, setJobDescriptions] = useState<JobDescription[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
-  const [matches, setMatches] = useState<Record<number, JobMatchResult>>({});
-  const [matchStatus, setMatchStatus] = useState<Record<number, MatchStatus>>({});
+  const [matchPreviews, setMatchPreviews] = useState<Record<string, MatchPreview>>({});
 
   useEffect(() => {
     fetchWithAuth('/api/job-descriptions')
@@ -273,31 +273,13 @@ export default function AIEvaluationPage() {
       .catch((err) => console.error(err));
   }, []);
 
-  useEffect(() => {
-    if (!selectedJobId) {
-      setMatches({});
-      setMatchStatus({});
-      return;
-    }
-
-    fetch(`/api/v1/matching?jobDescriptionId=${selectedJobId}`)
-      .then((res) => res.json())
-      .then((body) => {
-        const results: JobMatchResult[] = Array.isArray(body) ? body : [];
-        const seeded: Record<number, JobMatchResult> = {};
-        const seededStatus: Record<number, MatchStatus> = {};
-        results.forEach((r) => {
-          seeded[r.candidate_id] = r;
-          seededStatus[r.candidate_id] = 'matched';
-        });
-        setMatches(seeded);
-        setMatchStatus(seededStatus);
-      })
-      .catch((err) => console.error(err));
-  }, [selectedJobId]);
-
   const runEvaluation = useCallback(async (candidate: Candidate, force = false) => {
     setEvaluationStatus((prev) => ({ ...prev, [candidate.id]: 'evaluating' }));
+    setEvaluations((prev) => {
+      const next = { ...prev };
+      delete next[candidate.id];
+      return next;
+    });
     setEvaluationError(null);
 
     try {
@@ -328,7 +310,8 @@ export default function AIEvaluationPage() {
         throw new Error(errText);
       }
 
-      const evaluationData: AIEvaluationResult = await response.json();
+      const evaluationData: unknown = await response.json();
+      if (!isCurrentEvaluation(evaluationData)) throw new Error('Incomplete evaluation response.');
 
       setEvaluations((prev) => ({ ...prev, [candidate.id]: evaluationData }));
       setEvaluationStatus((prev) => ({ ...prev, [candidate.id]: 'evaluated' }));
@@ -342,38 +325,23 @@ export default function AIEvaluationPage() {
   const runMatch = useCallback(
     async (candidate: Candidate) => {
       if (!selectedJobId) return;
-      setMatchStatus((prev) => ({ ...prev, [candidate.id]: 'matching' }));
+      const key = `${selectedJobId}:${candidate.id}`;
+      setMatchPreviews((prev) => ({ ...prev, [key]: { status: 'matching' } }));
 
       try {
-        const response = await fetch('/api/v1/matching/evaluate', {
+        const response = await fetchWithAuth('/api/ai/match', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ candidate_id: candidate.id, job_description_id: selectedJobId }),
         });
 
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error ?? 'Match failed.');
+        if (!response.ok || result.persistence !== 'preview_only') throw new Error(result.error ?? 'Match preview unavailable.');
 
-        setMatches((prev) => ({
-          ...prev,
-          [candidate.id]: {
-            id: 0,
-            created_at: new Date().toISOString(),
-            candidate_id: candidate.id,
-            job_description_id: selectedJobId,
-            match_percentage: result.matchPercentage,
-            matched_skills: result.matchedSkills,
-            missing_skills: result.missingSkills,
-            experience_match: result.experienceMatch,
-            education_match: result.educationMatch,
-            recommendation: result.recommendation,
-            evaluated_at: new Date().toISOString(),
-          },
-        }));
-        setMatchStatus((prev) => ({ ...prev, [candidate.id]: 'matched' }));
+        setMatchPreviews((prev) => ({ ...prev, [key]: { status: 'matched', result } }));
       } catch (err) {
         console.error(err);
-        setMatchStatus((prev) => ({ ...prev, [candidate.id]: 'error' }));
+        setMatchPreviews((prev) => ({ ...prev, [key]: { status: 'error' } }));
       }
     },
     [selectedJobId]
@@ -383,16 +351,18 @@ export default function AIEvaluationPage() {
     setActiveCandidate(candidate);
     setDrawerOpen(true);
 
-    if (!evaluations[candidate.id]) {
+    if (!evaluations[candidate.id] && !candidate.ai_evaluation) {
       runEvaluation(candidate);
     }
 
-    if (selectedJobId && !matches[candidate.id]) {
+    const preview = matchPreviews[`${selectedJobId}:${candidate.id}`];
+    if (selectedJobId && preview?.status !== 'matched' && preview?.status !== 'matching') {
       runMatch(candidate);
     }
   };
 
   const selectedJob = jobDescriptions.find((jd) => jd.id === selectedJobId) ?? null;
+  const activeMatch = activeCandidate ? matchPreviews[`${selectedJobId}:${activeCandidate.id}`] : undefined;
 
   return (
     <MainLayout>
@@ -434,12 +404,14 @@ export default function AIEvaluationPage() {
             ) : topCandidates.length === 0 ? (
               <p>No candidates yet.</p>
             ) : (
-              topCandidates.map((candidate) => (
+              topCandidates.map((candidate) => {
+                const preview = matchPreviews[`${selectedJobId}:${candidate.id}`];
+                return (
                 <div key={candidate.id} className={styles.evaluationItem}>
                   <div>
                     <div className={styles.summary}>{candidate.full_name}</div>
                     <div className={styles.meta}>
-                      {candidate.college} • AI score {candidate.ai_score}
+                      {candidate.college} • AI score {candidate.ai_score ?? "unavailable"}
                     </div>
                   </div>
                   <div className={styles.actions}>
@@ -447,20 +419,20 @@ export default function AIEvaluationPage() {
                       <Badge
                         appearance="tint"
                         color={
-                          matchStatus[candidate.id] === 'matched'
+                          preview?.status === 'matched'
                             ? 'success'
-                            : matchStatus[candidate.id] === 'matching'
+                            : preview?.status === 'matching'
                             ? 'informative'
-                            : matchStatus[candidate.id] === 'error'
+                            : preview?.status === 'error'
                             ? 'danger'
                             : 'subtle'
                         }
                       >
-                        {matchStatus[candidate.id] === 'matched'
-                          ? `JD Match ${matches[candidate.id]?.match_percentage}%`
-                          : matchStatus[candidate.id] === 'matching'
+                        {preview?.status === 'matched'
+                          ? `JD Match Preview ${preview.result.matchPercentage}%`
+                          : preview?.status === 'matching'
                           ? 'Matching...'
-                          : matchStatus[candidate.id] === 'error'
+                          : preview?.status === 'error'
                           ? 'Match Failed'
                           : 'Not Matched'}
                       </Badge>
@@ -475,7 +447,8 @@ export default function AIEvaluationPage() {
                     </Button>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </ChartContainer>
@@ -491,20 +464,11 @@ export default function AIEvaluationPage() {
           activeCandidate && evaluationStatus[activeCandidate.id] === 'error' ? evaluationError : null
         }
         onRetry={activeCandidate ? () => runEvaluation(activeCandidate, true) : undefined}
-        data={activeCandidate ? evaluations[activeCandidate.id] : undefined}
-        jobMatchLoading={!!activeCandidate && matchStatus[activeCandidate.id] === 'matching'}
-        jobMatch={
-          activeCandidate && selectedJob && matches[activeCandidate.id]
-            ? {
-                jobTitle: selectedJob.title,
-                matchPercentage: matches[activeCandidate.id].match_percentage,
-                matchedSkills: matches[activeCandidate.id].matched_skills,
-                missingSkills: matches[activeCandidate.id].missing_skills,
-                experienceMatch: matches[activeCandidate.id].experience_match,
-                educationMatch: matches[activeCandidate.id].education_match,
-              }
-            : null
-        }
+        data={activeCandidate ? evaluations[activeCandidate.id] ?? activeCandidate.ai_evaluation ?? undefined : undefined}
+        jobMatchLoading={activeMatch?.status === 'matching'}
+        jobMatch={selectedJob && activeMatch?.status === 'matched'
+          ? { ...activeMatch.result, jobTitle: `${selectedJob.title} (preview)` }
+          : null}
       />
     </MainLayout>
   );

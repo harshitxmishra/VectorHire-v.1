@@ -54,6 +54,7 @@ export interface PaginatedJobMatches {
   metrics: JobMatchMetrics;
   candidateCount: number;
   totalMatchesForJob: number;
+  availability?: 'historical_unverified';
 }
 
 export interface JobMatchRepository {

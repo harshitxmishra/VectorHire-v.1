@@ -1,9 +1,9 @@
+import { verifyServerAuth } from '@/lib/auth/server-auth';
+import { hasMatchEvidence, hasEvidenceText, matchesAISchema } from '@/lib/ai/validation';
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase/client';
 import { aiGenerateJSON } from '@/lib/ai/client';
 import { AISchema } from '@/lib/ai/types';
-import { upsertJobMatch } from '@/lib/services/job-match-service';
-import { logTimelineEvent } from '@/lib/services/timeline-service';
 
 type MatchResult = {
   matchPercentage: number;
@@ -35,19 +35,13 @@ const matchSchema: AISchema = {
 };
 
 function isValidMatchResult(value: unknown): value is MatchResult {
-  if (!value || typeof value !== 'object') return false;
-  const r = value as Record<string, unknown>;
-  return (
-    typeof r.matchPercentage === 'number' &&
-    Array.isArray(r.matchedSkills) &&
-    Array.isArray(r.missingSkills) &&
-    typeof r.experienceMatch === 'string' &&
-    typeof r.educationMatch === 'string' &&
-    typeof r.recommendation === 'string'
-  );
+  return matchesAISchema(value, matchSchema);
 }
 
 export async function POST(req: Request) {
+  const auth = await verifyServerAuth(req);
+  if (!auth.authorized) return auth.response ?? NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+
   try {
     const body = await req.json();
     const candidateId = Number(body?.candidate_id);
@@ -74,6 +68,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Job description not found.' }, { status: 404 });
     }
 
+    if (!hasMatchEvidence(candidate) || !hasEvidenceText(jobDescription.requirements)) {
+      return NextResponse.json({ error: 'Insufficient evidence for JD matching.' }, { status: 422 });
+    }
+
     // Token optimization: only the fields actually relevant to a JD match
     // are sent — no raw timestamps, ids, or unrelated columns.
     const prompt = `You are a technical recruiter comparing a candidate against a job description.
@@ -89,8 +87,6 @@ Best AI Project: ${candidate.best_ai_project ?? 'None provided'}
 Research Work: ${candidate.research_work ?? 'None provided'}
 GitHub: ${candidate.github ?? 'None provided'}
 Resume: ${candidate.resume_text ?? 'Not available'}
-Aptitude Score: ${candidate.test_la ?? 'Not taken'}
-Coding Score: ${candidate.test_code ?? 'Not taken'}
 
 Evaluate how well this candidate matches the job description. Score matchPercentage from 0-100.
 List matchedSkills (skills/requirements the candidate clearly satisfies) and missingSkills (requirements not evidenced).
@@ -102,20 +98,7 @@ Give a short experienceMatch and educationMatch assessment, and an overall recom
       throw new Error('AI provider returned an invalid match payload.');
     }
 
-    await upsertJobMatch({
-      candidate_id: candidateId,
-      job_description_id: jobDescriptionId,
-      match_percentage: parsed.matchPercentage,
-      matched_skills: parsed.matchedSkills,
-      missing_skills: parsed.missingSkills,
-      experience_match: parsed.experienceMatch,
-      education_match: parsed.educationMatch,
-      recommendation: parsed.recommendation,
-    });
-
-    await logTimelineEvent(candidateId, 'jd_matched', `${parsed.matchPercentage}% match`);
-
-    return NextResponse.json(parsed);
+    return NextResponse.json({ ...parsed, persistence: 'preview_only' });
   } catch (error) {
     console.error('AI match failed:', error);
     return NextResponse.json(

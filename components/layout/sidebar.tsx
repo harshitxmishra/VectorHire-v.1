@@ -25,6 +25,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ReactNode } from 'react';
 import { useAuth } from '@/lib/context/auth-context';
+import { SplitVLogo } from '@/components/os/SplitVLogo';
+import { VECTORHIRE_APPS } from '@/components/os/VectorHireApps';
 
 const useStyles = makeStyles({
   root: {
@@ -59,34 +61,38 @@ const useStyles = makeStyles({
     textDecoration: 'none',
   },
   brandBadge: {
-    width: '28px',
-    height: '28px',
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorBrandBackground,
-    color: '#ffffff',
+    width: '30px',
+    height: '30px',
+    borderRadius: '6px',
+    backgroundColor: 'var(--text-color)',
+    color: 'var(--bg-color)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    fontWeight: 700,
-    fontSize: '14px',
+    fontFamily: 'var(--font-condensed), "Sofia Sans Condensed", sans-serif',
+    fontWeight: 800,
+    fontSize: '15px',
     letterSpacing: '-0.02em',
   },
   brandTitle: {
-    fontSize: '15px',
-    fontWeight: 650,
+    fontFamily: 'var(--font-sans), Inter, sans-serif',
+    fontSize: '17px',
+    fontWeight: 800,
     letterSpacing: '-0.02em',
     color: tokens.colorNeutralForeground1,
   },
   versionTag: {
-    fontSize: '11px',
+    fontFamily: 'var(--font-mono), "Spline Sans Mono", monospace',
+    fontSize: '10px',
     fontWeight: 600,
-    color: tokens.colorNeutralForeground4,
-    paddingLeft: '6px',
-    paddingRight: '6px',
+    color: 'var(--vh-secondary)',
+    paddingLeft: '8px',
+    paddingRight: '8px',
     paddingTop: '2px',
     paddingBottom: '2px',
-    borderRadius: tokens.borderRadiusSmall,
-    backgroundColor: tokens.colorNeutralBackground4,
+    borderRadius: '9999px',
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: 'rgba(59, 91, 219, 0.14)',
   },
   workspaceSection: {
     display: 'flex',
@@ -123,14 +129,15 @@ const useStyles = makeStyles({
     gap: '2px',
   },
   navLabel: {
-    fontSize: '11px',
+    fontFamily: 'var(--font-mono), "Spline Sans Mono", monospace',
+    fontSize: '10px',
     fontWeight: 600,
     color: tokens.colorNeutralForeground4,
     paddingLeft: '10px',
     paddingTop: '6px',
     paddingBottom: '6px',
     textTransform: 'uppercase',
-    letterSpacing: '0.06em',
+    letterSpacing: '0.12em',
   },
   bottomPanel: {
     display: 'flex',
@@ -190,10 +197,10 @@ export function Sidebar() {
       {/* Brand & Workspace Header */}
       <div className={styles.brandHeader}>
         <Link href="/dashboard" className={styles.brandGroup}>
-          <div className={styles.brandBadge}>V</div>
+          <SplitVLogo size={30} />
           <span className={styles.brandTitle}>VectorHire</span>
         </Link>
-        <span className={styles.versionTag}>v1.0</span>
+        <span className={styles.versionTag}>OS</span>
       </div>
 
       <div className={styles.workspaceSection}>
@@ -272,13 +279,13 @@ const useNavItemStyles = makeStyles({
     },
   },
   active: {
-    backgroundColor: tokens.colorNeutralBackground1,
-    color: tokens.colorBrandForeground1,
-    fontWeight: 600,
-    ...shorthands.borderColor(tokens.colorNeutralStroke2),
+    backgroundColor: 'rgba(59, 91, 219, 0.16)',
+    color: 'var(--vh-ink)',
+    fontWeight: 700,
+    ...shorthands.borderColor('rgba(59, 91, 219, 0.42)'),
     ':hover': {
-      backgroundColor: tokens.colorNeutralBackground1,
-      color: tokens.colorBrandForeground1,
+      backgroundColor: 'rgba(59, 91, 219, 0.22)',
+      color: 'var(--vh-ink)',
     },
   },
   icon: {
@@ -304,13 +311,29 @@ interface SidebarNavItemProps {
 
 function SidebarNavItem({ label, href, icon, isActive }: SidebarNavItemProps) {
   const styles = useNavItemStyles();
+  const appMeta = VECTORHIRE_APPS.find((a) => a.href === href);
 
   return (
     <Link
       href={href}
       className={`${styles.root} ${isActive ? styles.active : ''}`}
     >
-      <span className={styles.icon}>{icon}</span>
+      <span
+        className={styles.icon}
+        style={
+          appMeta
+            ? {
+                width: '24px',
+                height: '24px',
+                borderRadius: '7px',
+                backgroundColor: isActive ? appMeta.color : appMeta.bgTint,
+                color: isActive ? '#ffffff' : appMeta.color,
+              }
+            : undefined
+        }
+      >
+        {icon}
+      </span>
       <span className={styles.label}>{label}</span>
     </Link>
   );

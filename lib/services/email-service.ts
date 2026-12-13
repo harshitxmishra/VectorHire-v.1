@@ -1,25 +1,9 @@
-import nodemailer from 'nodemailer';
-import { logTimelineEvent } from '@/lib/services/timeline-service';
 import { EmailLogRepository, EmailLogType } from '@/lib/repositories/email-log-repository';
 import { SupabaseEmailLogRepository } from '@/lib/repositories/supabase-email-log-repository';
 
 export type EmailType = EmailLogType;
 
 const defaultEmailLogRepository = new SupabaseEmailLogRepository();
-
-function getTransporter() {
-  if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
-    throw new Error('GMAIL_USER and GMAIL_APP_PASSWORD are not configured.');
-  }
-
-  return nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-      user: process.env.GMAIL_USER,
-      pass: process.env.GMAIL_APP_PASSWORD,
-    },
-  });
-}
 
 export interface EmailExtra {
   assessmentUrl?: string;
@@ -93,27 +77,7 @@ export interface EmailProvider {
   sendEmail(payload: EmailPayload): Promise<EmailSendResult>;
 }
 
-export class NodemailerEmailProvider implements EmailProvider {
-  async sendEmail(payload: EmailPayload): Promise<EmailSendResult> {
-    const transporter = getTransporter();
-    const deliverTo = process.env.DEMO_EMAIL_OVERRIDE || payload.to;
-    const subjectPrefix = process.env.DEMO_EMAIL_OVERRIDE ? `[Demo — intended for ${payload.to}] ` : '';
-
-    const info = await transporter.sendMail({
-      from: process.env.GMAIL_USER,
-      to: deliverTo,
-      subject: `${subjectPrefix}${payload.subject}`,
-      html: payload.html,
-    });
-
-    return {
-      messageId: info?.messageId,
-      success: true,
-    };
-  }
-}
-
-const defaultEmailProvider = new NodemailerEmailProvider();
+export const EMAIL_DISPATCH_RESTRICTED = 'Email dispatch is paused until duplicate-safe execution and reconciliation are available.';
 
 export async function sendCandidateEmail(
   candidateId: number,
@@ -122,49 +86,48 @@ export async function sendCandidateEmail(
   candidateName: string,
   extra?: EmailExtra,
   repo: EmailLogRepository = defaultEmailLogRepository,
-  provider: EmailProvider = defaultEmailProvider
-): Promise<{ status: 'sent' | 'failed'; error?: string }> {
-  let logId: number | null = null;
+  provider?: EmailProvider
+): Promise<{ status: 'accepted' | 'failed' | 'ambiguous'; error?: string }> {
+  // No production caller has a durable per-action claim yet. Do not contact SMTP.
+  if (!provider) return { status: 'failed', error: EMAIL_DISPATCH_RESTRICTED };
+
+  let logId: number;
   try {
-    const log = await repo.create({
-      candidate_id: candidateId,
-      email_type: type,
-      recipient,
-      status: 'pending',
-    });
+    const log = await repo.create({ candidate_id: candidateId, email_type: type, recipient, status: 'pending' });
+    if (!Number.isSafeInteger(log?.id) || log.id <= 0) throw new Error('Unconfirmed email attempt.');
     logId = log.id;
-  } catch (err) {
-    // If creating initial log fails, proceed with best effort or log warning
+  } catch {
+    return { status: 'failed', error: 'Could not record an email attempt. No message was submitted.' };
   }
 
+  const { subject, html } = buildTemplate(type, candidateName, extra);
+  let result: EmailSendResult;
   try {
-    const { subject, html } = buildTemplate(type, candidateName, extra);
-
-    const result = await provider.sendEmail({
-      to: recipient,
-      subject,
-      html,
-    });
-
-    if (!result.success) {
-      throw new Error(result.error ?? 'Failed to send email via provider.');
-    }
-
-    if (logId !== null) {
-      await repo.markAsSent(logId);
-    }
-
-    await logTimelineEvent(candidateId, `${type}_sent`, `Email sent to ${recipient}`);
-    return { status: 'sent' };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to send email.';
-
-    if (logId !== null) {
-      await repo.markAsFailed(logId, message);
-    }
-
-    return { status: 'failed', error: message };
+    result = await provider.sendEmail({ to: recipient, subject, html });
+  } catch {
+    // Leave the attempt pending for reconciliation. A timeout may follow acceptance.
+    return { status: 'ambiguous', error: 'Provider outcome is unknown. Reconcile before retrying.' };
   }
+  if (!result || typeof result.success !== 'boolean') {
+    return { status: 'ambiguous', error: 'Provider outcome is unknown. Reconcile before retrying.' };
+  }
+  if (!result.success) {
+    const error = result.error ?? 'Provider rejected the message.';
+    try {
+      await repo.markAsFailed(logId, error);
+    } catch {
+      return { status: 'failed', error: 'Provider rejected the message. The attempt record needs reconciliation.' };
+    }
+    return { status: 'failed', error };
+  }
+  try {
+    await repo.markAsSent(logId);
+  } catch {
+    return { status: 'ambiguous', error: 'Provider accepted the message, but the attempt update was not confirmed. Do not resend.' };
+  }
+
+  // The legacy database status "sent" represents provider acceptance only.
+  return { status: 'accepted' };
 }
 
 export async function getCandidateEmailLogs(

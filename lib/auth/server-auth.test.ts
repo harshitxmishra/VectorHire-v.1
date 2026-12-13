@@ -28,31 +28,19 @@ describe('requireDestructiveConfirmation', () => {
 });
 
 describe('verifyServerAuth', () => {
-  it('provides fixed server identity in dev mode and does NOT trust client x-demo-user headers', async () => {
-    const req = new Request('http://localhost/api/candidates', {
-      headers: { 'x-demo-user': '{"role":"FakeAdmin","email":"hacker@evil.com"}' },
-    });
-
-    const result = await verifyServerAuth(req);
-    expect(result.authorized).toBe(true);
-    expect(result.user?.id).toBe('dev-admin-01');
-    expect(result.user?.email).toBe('admin@vectorhire.ai');
-    expect(result.user?.role).toBe('Admin Workspace');
-  });
-
-  it('rejects unauthenticated requests and ignores client demo headers in production', async () => {
-    const originalEnv = process.env.NODE_ENV;
-    (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
-
-    const req = new Request('http://localhost/api/candidates', {
-      headers: { 'x-demo-user': '{"role":"FakeAdmin","email":"hacker@evil.com"}' },
-    });
-
-    const result = await verifyServerAuth(req);
-    expect(result.authorized).toBe(false);
-    expect(result.user).toBeNull();
-    expect(result.response?.status).toBe(401);
-
-    (process.env as Record<string, string | undefined>).NODE_ENV = originalEnv;
+  it.each(['development', 'production'] as const)('rejects a client-provided demo identity in %s', async (environment) => {
+    const previous = process.env.NODE_ENV;
+    Object.assign(process.env, { NODE_ENV: environment });
+    try {
+      const req = new Request('http://localhost/api/workspace', {
+        headers: { 'x-demo-user': '{"role":"owner","email":"fixture@example.test"}' },
+      });
+      const result = await verifyServerAuth(req);
+      expect(result.authorized).toBe(false);
+      expect(result.user).toBeNull();
+      expect(result.response?.status).toBe(401);
+    } finally {
+      Object.assign(process.env, { NODE_ENV: previous });
+    }
   });
 });

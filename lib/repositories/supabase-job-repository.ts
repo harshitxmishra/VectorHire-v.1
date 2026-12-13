@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase/client';
+import { getVerifiedWorkspaceId } from '@/lib/workspaces/request-context';
 import { JobDescription } from '@/lib/types';
 import {
   JobRepository,
@@ -8,10 +9,13 @@ import {
 
 export class SupabaseJobRepository implements JobRepository {
   async findAll(): Promise<JobDescription[]> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('job_descriptions')
       .select('*')
       .order('created_at', { ascending: false });
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query;
 
     if (error) {
       throw new Error(`Database error fetching job descriptions: ${error.message}`);
@@ -20,11 +24,13 @@ export class SupabaseJobRepository implements JobRepository {
   }
 
   async findById(id: number): Promise<JobDescription | null> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('job_descriptions')
       .select('*')
-      .eq('id', id)
-      .maybeSingle();
+      .eq('id', id);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query.maybeSingle();
 
     if (error) {
       throw new Error(`Database error fetching job description ${id}: ${error.message}`);
@@ -33,9 +39,11 @@ export class SupabaseJobRepository implements JobRepository {
   }
 
   async create(input: CreateJobData): Promise<JobDescription> {
+    const workspaceId = await getVerifiedWorkspaceId();
+    const payload = workspaceId ? { ...input, workspace_id: workspaceId } : input;
     const { data, error } = await supabase
       .from('job_descriptions')
-      .insert(input)
+      .insert(payload)
       .select()
       .single();
 
@@ -46,10 +54,13 @@ export class SupabaseJobRepository implements JobRepository {
   }
 
   async update(id: number, input: UpdateJobData): Promise<JobDescription> {
-    const { data, error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('job_descriptions')
       .update({ ...input, updated_at: new Date().toISOString() })
-      .eq('id', id)
+      .eq('id', id);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { data, error } = await query
       .select()
       .single();
 
@@ -60,10 +71,13 @@ export class SupabaseJobRepository implements JobRepository {
   }
 
   async delete(id: number): Promise<void> {
-    const { error } = await supabase
+    const workspaceId = await getVerifiedWorkspaceId();
+    let query = supabase
       .from('job_descriptions')
       .delete()
       .eq('id', id);
+    if (workspaceId) query = query.eq('workspace_id', workspaceId);
+    const { error } = await query;
 
     if (error) {
       throw new Error(`Database error deleting job description ${id}: ${error.message}`);

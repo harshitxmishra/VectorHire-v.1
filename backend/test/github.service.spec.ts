@@ -57,6 +57,14 @@ describe('GithubService', () => {
     expect(githubService.getOrAnalyzeGitHub).toHaveBeenCalledWith(10, true);
   });
 
+  it('returns partial evidence without logging a completed score', async () => {
+    const partial = { ...mockAnalysis, collectionStatus: 'partial', score: null };
+    vi.mocked(githubService.getOrAnalyzeGitHub).mockResolvedValue(partial as GitHubIntelligence);
+
+    await expect(service.analyzeCandidate(10)).resolves.toEqual(partial);
+    expect(timelineService.logTimelineEvent).not.toHaveBeenCalled();
+  });
+
   it('should search GitHub by URL', async () => {
     (githubService.fetchGitHubAnalysis as any).mockResolvedValue(mockAnalysis);
 

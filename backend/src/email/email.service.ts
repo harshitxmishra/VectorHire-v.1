@@ -2,20 +2,15 @@ import {
   Injectable,
   Inject,
   InternalServerErrorException,
+  ServiceUnavailableException,
   NotFoundException,
 } from '@nestjs/common';
-import { sendCandidateEmail, EmailType } from '@/lib/services/email-service';
+import { EMAIL_DISPATCH_RESTRICTED } from '@/lib/services/email-service';
 import { SendEmailDto } from './dto/send-email.dto';
 import { EMAIL_LOG_REPOSITORY } from './email.constants';
 import { CANDIDATE_REPOSITORY } from '../candidates/candidates.constants';
 import { EmailLogRepository } from '@/lib/repositories/email-log-repository';
 import { CandidateRepository } from '@/lib/repositories/candidate-repository';
-
-const STATUS_AFTER_SEND: Record<EmailType, string | null> = {
-  assessment: 'Assessment Sent',
-  offer: 'Offer Extended',
-  interview: null,
-};
 
 export interface SendEmailResponse {
   sent: number;
@@ -53,72 +48,7 @@ export class EmailService {
     }
   }
 
-  async sendEmails(dto: SendEmailDto): Promise<SendEmailResponse> {
-    const {
-      candidateIds,
-      type,
-      force,
-      assessmentTitle,
-      assessmentDeadline,
-      assessmentUrl,
-      recruiterName,
-    } = dto;
-
-    let candidates;
-    try {
-      candidates = await this.candidateRepo.findByIds(candidateIds);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Candidates not found.';
-      throw new InternalServerErrorException(message);
-    }
-
-    if (!candidates || candidates.length === 0) {
-      throw new InternalServerErrorException('Candidates not found.');
-    }
-
-    let alreadySentIds = new Set<number>();
-    if (!force) {
-      const sentIds = await this.emailLogRepo.findSentCandidateIds(candidateIds, type);
-      alreadySentIds = new Set(sentIds);
-    }
-
-    const results = await Promise.all(
-      candidates.map(async (candidate) => {
-        if (alreadySentIds.has(candidate.id)) {
-          return {
-            candidateId: candidate.id,
-            status: 'skipped' as const,
-            error: 'Already sent.',
-          };
-        }
-
-        const result = await sendCandidateEmail(
-          candidate.id,
-          type,
-          candidate.email,
-          candidate.full_name,
-          {
-            assessmentTitle,
-            assessmentDeadline,
-            assessmentUrl,
-            recruiterName,
-          },
-          this.emailLogRepo,
-        );
-
-        if (result.status === 'sent' && STATUS_AFTER_SEND[type]) {
-          await this.candidateRepo.updateStatus(candidate.id, STATUS_AFTER_SEND[type]);
-        }
-
-        return { candidateId: candidate.id, ...result };
-      }),
-    );
-
-    return {
-      sent: results.filter((r) => r.status === 'sent').length,
-      failed: results.filter((r) => r.status === 'failed').length,
-      skipped: results.filter((r) => r.status === 'skipped').length,
-      results,
-    };
+  async sendEmails(_dto: SendEmailDto): Promise<SendEmailResponse> {
+    throw new ServiceUnavailableException(EMAIL_DISPATCH_RESTRICTED);
   }
 }

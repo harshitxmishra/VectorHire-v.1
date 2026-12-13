@@ -23,6 +23,8 @@ describe('PostgreSQL / Memory Caching & pgvector Retrieval', () => {
   };
 
   const sampleGitHubIntel: GitHubIntelligence = {
+    collectionVersion: 1,
+    collectionStatus: 'complete',
     score: 86,
     subScores: {
       codeDepth: 18,
@@ -73,6 +75,15 @@ describe('PostgreSQL / Memory Caching & pgvector Retrieval', () => {
   });
 
   describe('GitHub Intelligence Caching', () => {
+    it('rejects legacy and partial writes while preserving a complete validated cache entry', async () => {
+      const profileHash = computeContentHash('gh-profile-fixture-legacy-write');
+      await setCachedGitHubIntelligence(profileHash, 'fixture', { ...sampleGitHubIntel, collectionVersion: undefined });
+      expect(await getCachedGitHubIntelligence(profileHash)).toBeNull();
+      await setCachedGitHubIntelligence(profileHash, 'fixture', sampleGitHubIntel);
+      await setCachedGitHubIntelligence(profileHash, 'fixture', { ...sampleGitHubIntel, collectionStatus: 'partial', score: null });
+      expect(await getCachedGitHubIntelligence(profileHash)).toEqual(sampleGitHubIntel);
+    });
+
     it('stores and retrieves GitHub intelligence by profile hash', async () => {
       const profileHash = computeContentHash('gh-profile-test-octocat');
 

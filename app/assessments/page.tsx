@@ -53,11 +53,10 @@ const useStyles = makeStyles({
 });
 
 const STATUS_COLOR: Record<AssessmentQueueItem['assessment_status'], 'subtle' | 'informative' | 'danger' | 'success' | 'brand'> = {
-  'Not Sent': 'subtle',
-  'Assessment Sent': 'informative',
-  'Assessment Failed': 'danger',
-  'Assessment Completed': 'success',
-  'Interview Eligible': 'brand',
+  'No recorded attempt': 'subtle',
+  'Historical attempt unverified': 'informative',
+  'Recorded assessment completion': 'success',
+  'Recorded interview eligibility': 'brand',
 };
 
 export default function AssessmentsPage() {
@@ -66,7 +65,6 @@ export default function AssessmentsPage() {
   const [queue, setQueue] = useState<AssessmentQueueItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [sendingId, setSendingId] = useState<number | null>(null);
 
   const [assessmentTitle, setAssessmentTitle] = useState('Technical Assessment');
   const [assessmentDeadline, setAssessmentDeadline] = useState('');
@@ -90,76 +88,7 @@ export default function AssessmentsPage() {
     load();
   }, [load]);
 
-  const sendAssessment = async (candidateId: number) => {
-    setSendingId(candidateId);
-    try {
-      const res = await fetchWithAuth('/api/emails/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          candidateIds: [candidateId],
-          type: 'assessment',
-          assessmentTitle,
-          assessmentDeadline,
-          assessmentUrl,
-          recruiterName,
-        }),
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.error ?? 'Failed to send assessment.');
-
-      if (body.status === 'queued' && body.jobId) {
-        let attempts = 0;
-        const maxAttempts = 60;
-        let completed = false;
-
-        while (attempts < maxAttempts && !completed) {
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          attempts++;
-
-          try {
-            const statusRes = await fetch(`/api/v1/emails/jobs/${body.jobId}`);
-            if (statusRes.ok) {
-              const statusBody = await statusRes.json();
-              if (statusBody.state === 'completed') {
-                completed = true;
-                const result = statusBody.result;
-                if (result?.skipped > 0) {
-                  notify('Assessment was already sent to this candidate.', 'info');
-                } else if (result?.sent > 0) {
-                  notify('Assessment email sent.', 'success');
-                } else {
-                  notify('Assessment email failed to send.', 'error');
-                }
-              } else if (statusBody.state === 'failed') {
-                completed = true;
-                notify(statusBody.error || 'Failed to send assessment.', 'error');
-              }
-            }
-          } catch {
-            // continue polling until max attempts
-          }
-        }
-
-        if (!completed) {
-          notify('Email sending is taking longer than expected. Please check back shortly.', 'info');
-        }
-      } else {
-        if (body.skipped > 0) {
-          notify('Assessment was already sent to this candidate.', 'info');
-        } else if (body.sent > 0) {
-          notify('Assessment email sent.', 'success');
-        } else {
-          notify('Assessment email failed to send.', 'error');
-        }
-      }
-      await load();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to send assessment.', 'error');
-    } finally {
-      setSendingId(null);
-    }
-  };
+  const sendAssessment = () => notify('Assessment email dispatch is paused.', 'info');
 
   return (
     <MainLayout>
@@ -176,7 +105,7 @@ export default function AssessmentsPage() {
 
         <ChartContainer
           title="Assessment Queue"
-          subtitle="All candidates — send an assessment link directly from here"
+          subtitle="Assessment history · email dispatch paused"
         >
           <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM }}>
             <div className={styles.formRow}>
@@ -212,10 +141,10 @@ export default function AssessmentsPage() {
                   <div>
                     <div className={styles.name}>{item.full_name}</div>
                     <div className={styles.meta}>
-                      {item.college} • AI score {item.ai_score}
+                      {item.college} • AI score {item.ai_score ?? 'unavailable'}
                       {item.jd_match_percentage !== null ? ` • JD match ${item.jd_match_percentage}%` : ''}
                       {item.overall_score !== null ? ` • Assessment score ${item.overall_score}%` : ''}
-                      {item.last_email_sent_at ? ` • Sent ${new Date(item.last_email_sent_at).toLocaleDateString()}` : ''}
+                      {item.last_email_recorded_at ? ` • Historical attempt recorded ${new Date(item.last_email_recorded_at).toLocaleDateString()}` : ''}
                     </div>
                   </div>
                   <div className={styles.actions}>
@@ -226,10 +155,10 @@ export default function AssessmentsPage() {
                       appearance="secondary"
                       size="small"
                       icon={<MailRegular />}
-                      disabled={sendingId === item.id || item.assessment_status === 'Assessment Sent'}
-                      onClick={() => sendAssessment(item.id)}
+                      disabled
+                      onClick={sendAssessment}
                     >
-                      {sendingId === item.id ? 'Sending...' : 'Send Assessment'}
+                      Email dispatch paused
                     </Button>
                   </div>
                 </div>

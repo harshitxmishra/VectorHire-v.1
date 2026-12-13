@@ -66,6 +66,7 @@ export async function updateCandidateStatus(
 ): Promise<Candidate> {
   const existing = await repo.findById(id);
   const updated = await repo.updateStatus(id, status);
+  if (updated?.id !== id || updated.status !== status) throw new Error('Candidate status update could not be confirmed.');
 
   // Log timeline event only if status actually changed
   if (!existing || existing.status?.toLowerCase() !== status.toLowerCase()) {
@@ -96,7 +97,8 @@ export async function bulkUpdateCandidateStatus(
   }
 
   // 2. Perform bulk update
-  const updatedCandidates = await repo.updateStatusMany(ids, status);
+  const updatedCandidates = (await repo.updateStatusMany(ids, status))
+    .filter((candidate) => ids.includes(candidate.id) && candidate.status === status);
 
   // 3. Conditionally log timeline events only for candidates whose status actually changed
   for (const candidate of updatedCandidates) {

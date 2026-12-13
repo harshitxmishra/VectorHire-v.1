@@ -1,0 +1,26 @@
+# Contributing to VectorHire
+
+Use Node.js 22, pnpm 11 and npm. Run `pnpm install` and `npm --prefix backend ci`, then start `pnpm dev` and open `/preview` using its bundled fixtures. Application and backend tests run from the root with `pnpm test` and `pnpm run test:backend`. Use `pnpm run test:integration` for the Nest integration group. Keep real resumes, access tokens, provider logs and customer data out of fixtures.
+
+## Isolated workspace development
+
+Use an isolated Supabase instance for identity integration and an isolated Redis instance if testing queues. Copy the environment examples into ignored local files, populate the Supabase URL and keys for that instance, and leave outbound provider variables empty. Production keys are never needed. For T1a alone, apply the workspace identity migration after the Auth schema exists, then create a synthetic Auth user, workspace and membership with the local database owner. Sign in and use Settings to select a workspace.
+
+Numbered recruiting migrations depend on the legacy schema baseline. Verify the baseline against `supabase/master_schema.sql` and reconcile that baseline before attempting a full-stack setup. For synthetic-only legacy API development, enable `VECTORHIRE_LOCAL_FIXTURES=true` in development with a loopback Supabase URL. The workspace membership check still applies. Bind local services to loopback and keep external connectors disabled. The demo, tests and workspace SQL verification can run without a full database or queue stack.
+
+Run the workspace migration in embedded PostgreSQL without Docker. Install the test tool outside this checkout and pass its install directory to the script.
+
+```sh
+npm install --prefix /path/to/local-test-tools --save-exact @electric-sql/pglite@0.6.3
+node scripts/check-workspace-migration.cjs /path/to/local-test-tools
+```
+
+## Prepare a change
+
+1. Open or reference an issue that explains the behavior, its impact and how to verify it.
+2. Branch from the approved base and keep each commit reviewable. Use messages such as `fix(workspaces): deny suspended membership`.
+3. Follow the [engineering standards](docs/ENGINEERING_STANDARDS.md). Add a failure case where the change introduces a new boundary or side effect.
+4. Run the affected suites and record actual results in the pull request. Include migration, permissions and rollback effects.
+5. Review the exact commit range for sensitive details before offering it for publication. The [repository governance](GOVERNANCE.md) describes maintainer review.
+
+Share vulnerability details privately under the [security reporting process](SECURITY.md).

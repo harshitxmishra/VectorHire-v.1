@@ -1,4 +1,5 @@
 export interface ResumeJobData {
+  workspaceId?: string;
   candidateId: number;
   correlationId: string;
   enqueuedAt: number;

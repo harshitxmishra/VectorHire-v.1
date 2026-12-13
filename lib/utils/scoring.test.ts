@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { compositeScore } from './scoring';
+import { averageValidatedCandidateScore, validatedCandidateScore } from './scoring';
+import { completedEvaluation } from '../../backend/test/fixtures/evaluation';
 import { Candidate } from '@/lib/types';
 
 function makeCandidate(overrides: Partial<Candidate> = {}): Candidate {
@@ -36,28 +37,17 @@ function makeCandidate(overrides: Partial<Candidate> = {}): Candidate {
   };
 }
 
-describe('compositeScore', () => {
-  it('uses only ai_score when nothing else is available', () => {
-    expect(compositeScore(makeCandidate({ ai_score: 80 }), {})).toBe(80);
+describe('validated committee scores', () => {
+  it('ignores historical AI, GitHub and imported test scores', () => {
+    const historical = makeCandidate({ ai_score: 100, github_score: 99, test_la: 98, test_code: 97 });
+    expect(validatedCandidateScore(historical)).toBeNull();
+    expect(averageValidatedCandidateScore([historical])).toBeNull();
   });
 
-  it('averages ai_score and github_score when both present', () => {
-    expect(compositeScore(makeCandidate({ ai_score: 80, github_score: 60 }), {})).toBe(70);
-  });
-
-  it('includes JD match percentage when available', () => {
-    const candidate = makeCandidate({ ai_score: 90 });
-    const matches = { 1: { match_percentage: 70 } as any };
-    expect(compositeScore(candidate, matches)).toBe(80);
-  });
-
-  it('averages test_la and test_code as a single component', () => {
-    const candidate = makeCandidate({ ai_score: 100, test_la: 50, test_code: 50 });
-    expect(compositeScore(candidate, {})).toBe(75);
-  });
-
-  it('returns 0 when ai_score is not a number and nothing else is available', () => {
-    const candidate = makeCandidate({ ai_score: null as unknown as number });
-    expect(compositeScore(candidate, {})).toBe(0);
+  it('averages only validated evaluations and uses the evaluation score as authoritative', () => {
+    const current = makeCandidate({ ai_score: 60, ai_evaluation: completedEvaluation() });
+    const tampered = makeCandidate({ ai_evaluation: { ...completedEvaluation(), calibrated_score: 100 } });
+    expect(validatedCandidateScore(current)).toBe(92);
+    expect(averageValidatedCandidateScore([current, makeCandidate(), tampered])).toBe(92);
   });
 });

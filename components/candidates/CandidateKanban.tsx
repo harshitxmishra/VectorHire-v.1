@@ -240,11 +240,11 @@ export function CandidateKanban({
                         <Badge
                           appearance="tint"
                           style={{
-                            color: getStageColor(candidate.ai_score),
+                            color: candidate.ai_score == null ? tokens.colorNeutralForeground3 : getStageColor(candidate.ai_score),
                             fontWeight: 700,
                           }}
                         >
-                          AI: {candidate.ai_score}%
+                          AI: {candidate.ai_score == null ? "Unavailable" : `${candidate.ai_score}%`}
                         </Badge>
 
                         {match ? (

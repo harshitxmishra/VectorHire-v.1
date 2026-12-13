@@ -1,14 +1,17 @@
+import { verifyServerAuth } from '@/lib/auth/server-auth';
 import { supabase } from '@/lib/supabase/client';
 import { runHiringCommittee } from '@/lib/services/hiring-committee';
-import { computeContentHash, getCachedAIEvaluation } from '@/lib/services/cache-service';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(
   req: Request,
-  context: { params: Promise<{ id: string }> | { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
-  const resolvedParams = await Promise.resolve(context.params);
+  const auth = await verifyServerAuth(req);
+  if (!auth.authorized) return auth.response ?? new Response('Authentication required.', { status: 401 });
+
+  const resolvedParams = await context.params;
   const candidateId = Number(resolvedParams.id);
 
   if (!Number.isFinite(candidateId) || candidateId <= 0) {
@@ -48,55 +51,6 @@ export async function GET(
         return;
       }
 
-      // 2. Check cache if not force
-      const contentHash = computeContentHash({
-        candidate_id: candidate.id,
-        full_name: candidate.full_name,
-        college: candidate.college,
-        cgpa: candidate.cgpa,
-        github: candidate.github,
-        status: candidate.status,
-      });
-
-      if (!force) {
-        const cached = await getCachedAIEvaluation(contentHash);
-        if (cached && (cached as any).verdict && (cached as any).debate_transcript) {
-          await sendEvent('cache_hit', {
-            cached: true,
-            content_hash: contentHash,
-            verdict: (cached as any).verdict,
-            score: (cached as any).score,
-          });
-
-          // Instant replay of tool traces and turns
-          if (Array.isArray((cached as any).tool_traces)) {
-            for (const t of (cached as any).tool_traces) {
-              await sendEvent('tool_complete', {
-                tool: t.tool,
-                latency_ms: t.latency_ms || 10,
-                summary: t.output_summary,
-                timestamp: t.timestamp || new Date().toISOString(),
-                cache_hit: true,
-              });
-            }
-          }
-
-          if (Array.isArray((cached as any).debate_transcript)) {
-            for (const turn of (cached as any).debate_transcript) {
-              await sendEvent('agent_turn', turn);
-            }
-          }
-
-          await sendEvent('evaluation_complete', {
-            evaluation: cached,
-            verdict: (cached as any).verdict,
-            score: (cached as any).score,
-            cached: true,
-          });
-          return;
-        }
-      }
-
       // 3. Run fresh live execution with SSE event notifications
       const evaluation = await runHiringCommittee({
         candidate_id: candidate.id,
@@ -127,16 +81,19 @@ export async function GET(
         },
       });
 
+      if (evaluation.cached) {
+        for (const turn of evaluation.debate_transcript) await sendEvent('agent_turn', turn);
+      }
       await sendEvent('evaluation_complete', {
         evaluation,
         verdict: evaluation.verdict,
         score: evaluation.score,
-        cached: false,
+        cached: evaluation.cached === true,
       });
     } catch (err: any) {
       console.error('Agent SSE stream error:', err);
       await sendEvent('error', {
-        message: err?.message || 'Agent evaluation streaming failed.',
+        message: 'Evaluation incomplete. Any displayed debate turns are preliminary; no assessment was issued.',
       });
     } finally {
       try {
@@ -158,7 +115,7 @@ export async function GET(
 
 export async function POST(
   req: Request,
-  context: { params: Promise<{ id: string }> | { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   return GET(req, context);
 }

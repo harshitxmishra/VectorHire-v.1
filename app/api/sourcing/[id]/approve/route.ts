@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import { handleProspectApprovalAction } from '@/lib/services/sourcer-agent';
+import { verifyServerAuth } from '@/lib/auth/server-auth';
 
 export async function POST(
   req: Request,
-  context: { params: Promise<{ id: string }> | { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const resolvedParams = await Promise.resolve(context.params);
+    const resolvedParams = await context.params;
     const prospectId = Number(resolvedParams.id);
 
     if (!Number.isFinite(prospectId) || prospectId <= 0) {
@@ -14,7 +15,7 @@ export async function POST(
     }
 
     const body = await req.json();
-    const action = (body.action || 'APPROVE').toUpperCase();
+    const action = typeof body?.action === 'string' ? body.action.toUpperCase() : '';
 
     if (!['APPROVE', 'REJECT', 'IMPORT'].includes(action)) {
       return NextResponse.json(
@@ -23,11 +24,17 @@ export async function POST(
       );
     }
 
+    if (action !== 'REJECT') {
+      return NextResponse.json({ error: 'Outreach and importing are paused.' }, { status: 503 });
+    }
+    const auth = await verifyServerAuth(req);
+    if (!auth.authorized || !auth.user) {
+      return auth.response ?? NextResponse.json({ error: 'Sign in to reject prospects.' }, { status: 401 });
+    }
     const result = await handleProspectApprovalAction({
       prospectId,
-      action: action as 'APPROVE' | 'REJECT' | 'IMPORT',
-      customEmailBody: body.custom_email_body,
-      reviewer: body.reviewer || 'recruiter@vectorhire.ai',
+      action,
+      reviewer: auth.user.id,
     });
 
     return NextResponse.json(result);

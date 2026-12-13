@@ -1,6 +1,7 @@
 import { GitHubIntelligence } from '@/lib/types';
 
 export interface GithubJobData {
+  workspaceId?: string;
   candidateId: number;
   force?: boolean;
   correlationId: string;

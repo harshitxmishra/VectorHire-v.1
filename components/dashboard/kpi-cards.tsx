@@ -86,7 +86,7 @@ export function KPICards({ data, isLoading }: KPICardsProps) {
     },
     {
       title: 'Avg AI Match',
-      value: `${data.averageAIScore}%`,
+      value: data.averageAIScore === null ? 'Unavailable' : `${data.averageAIScore}%`,
       icon: <Star16Regular />,
       tooltip: 'Mean automated match score across current candidates',
     },
@@ -100,7 +100,7 @@ export function KPICards({ data, isLoading }: KPICardsProps) {
       tooltip: 'Candidates meeting high technical benchmark',
     },
     {
-      title: 'Interviews Scheduled',
+      title: 'Interview Records',
       value: data.upcomingInterviews,
       icon: <Calendar16Regular />,
       tooltip: 'Upcoming interview sessions',

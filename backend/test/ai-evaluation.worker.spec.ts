@@ -1,3 +1,4 @@
+import { completedEvaluation } from './fixtures/evaluation';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { AiEvaluationWorker } from '../src/queue/ai/ai-evaluation.worker';
 import { AiService } from '../src/ai/ai.service';
@@ -36,20 +37,7 @@ describe('AiEvaluationWorker', () => {
     getCachedEvaluation: vi.fn(),
   };
 
-  const mockCandidateEval = {
-    score: 92,
-    summary: 'Strong backend engineering fundamentals and system design.',
-    strengths: ['TypeScript', 'NestJS', 'PostgreSQL'],
-    weaknesses: ['Frontend animation performance'],
-    recommendation: 'Advance to final stage',
-    interviewQuestions: ['Describe PostgreSQL locking mechanisms.'],
-    verdict: 'STRONG_HIRE',
-    debate_transcript: [
-      { agent: 'ADVOCATE', claim: 'Strong systems design', evidence_citations: ['repo/file.ts:L10'], timestamp: '2026-11-24T10:00:00Z' },
-      { agent: 'SKEPTIC', claim: 'Needs deeper concurrency tests', evidence_citations: ['repo/test.ts:L20'], timestamp: '2026-11-24T10:00:01Z' },
-      { agent: 'HIRING_MANAGER', claim: 'Calibrated verdict Strong Hire', evidence_citations: [], timestamp: '2026-11-24T10:00:02Z' },
-    ],
-  };
+  const mockCandidateEval = completedEvaluation(92);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -105,6 +93,12 @@ describe('AiEvaluationWorker', () => {
       correlationId: 'corr-xyz-123',
     });
     expect(result.processedAt).toBeDefined();
+  });
+
+  it('rejects an incomplete worker result before it can complete the job', async () => {
+    mockAiService.evaluateCandidate.mockResolvedValue({ score: 95, verdict: 'STRONG_HIRE' });
+    const job = { id: 'fixture', data: {} } as Job<AiEvaluationJobData, AiEvaluationJobResult>;
+    await expect(worker.processJob(job)).rejects.toThrow('Evaluation incomplete');
   });
 
   it('should propagate errors from AiService to let BullMQ handle retries', async () => {

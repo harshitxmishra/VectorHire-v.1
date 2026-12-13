@@ -7,6 +7,7 @@ import { HiringFunnelChart } from '@/components/analytics/HiringFunnelChart';
 import { ScoreDistributionChart } from '@/components/analytics/ScoreDistributionChart';
 import { CollegeYieldChart } from '@/components/analytics/CollegeYieldChart';
 import { useAppData } from '@/lib/hooks/use-app-data';
+import { averageValidatedCandidateScore } from '@/lib/utils/scoring';
 
 const useStyles = makeStyles({
   container: {
@@ -68,13 +69,11 @@ export default function AnalyticsPage() {
   const averageCGPA = candidates.length
     ? (candidates.reduce((sum, c) => sum + (c.cgpa ?? 0), 0) / candidates.length).toFixed(2)
     : '0';
-  const averageAIScore = candidates.length
-    ? Math.round(candidates.reduce((sum, c) => sum + (c.ai_score ?? 0), 0) / candidates.length)
-    : 0;
+  const averageAIScore = averageValidatedCandidateScore(candidates);
 
   const funnelStages = [
     { stage: '1. Sourced & Applied', count: candidates.length },
-    { stage: '2. AI Screened (>70%)', count: candidates.filter((c) => (c.ai_score || 0) >= 70).length },
+    { stage: '2. Validated score ≥70%', count: candidates.filter((c) => (c.ai_score || 0) >= 70).length },
     { stage: '3. Shortlisted', count: shortlistedCount },
     { stage: '4. Interview Round', count: interviewCount },
     { stage: '5. Final Hired', count: hiredCount },
@@ -102,7 +101,7 @@ export default function AnalyticsPage() {
           <div className={styles.kpiCard}>
             <span className={styles.kpiLabel}>Average AI Match</span>
             <span className={styles.kpiValue} style={{ color: tokens.colorBrandForeground1 }}>
-              {averageAIScore}%
+              {averageAIScore === null ? "Unavailable" : `${averageAIScore}%`}
             </span>
           </div>
           <div className={styles.kpiCard}>

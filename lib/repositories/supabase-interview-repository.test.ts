@@ -36,7 +36,7 @@ describe('SupabaseInterviewRepository', () => {
     (supabase.from as any).mockReturnValue(mockQuery);
 
     const result = await repository.findAll();
-    expect(result).toEqual([mockInterview]);
+    expect(result).toEqual([{ ...mockInterview, booking_status: 'unverified' }]);
     expect(supabase.from).toHaveBeenCalledWith('interviews');
     expect(mockQuery.select).toHaveBeenCalledWith('*, candidates(full_name, email)');
     expect(mockQuery.order).toHaveBeenCalledWith('scheduled_date', { ascending: true });
@@ -64,7 +64,7 @@ describe('SupabaseInterviewRepository', () => {
     (supabase.from as any).mockReturnValue(mockQuery);
 
     const result = await repository.findByCandidateId(10);
-    expect(result).toEqual([mockInterview]);
+    expect(result).toEqual([{ ...mockInterview, booking_status: 'unverified' }]);
     expect(supabase.from).toHaveBeenCalledWith('interviews');
     expect(mockQuery.select).toHaveBeenCalledWith('*, candidates(full_name, email)');
     expect(mockQuery.eq).toHaveBeenCalledWith('candidate_id', 10);

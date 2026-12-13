@@ -1,3 +1,6 @@
+import { requireVerifiedWorkspaceId } from '@/lib/workspaces/request-context';
+import { isCurrentGitHubCollection } from '@/lib/services/github-collection-integrity';
+import { isCurrentEvaluation } from '@/lib/ai/evaluation-integrity';
 import { Injectable, Logger, OnModuleInit, OnApplicationShutdown } from '@nestjs/common';
 import { Queue, Job, JobsOptions } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -164,7 +167,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.aiEvaluationQueue.add(
       JOB_NAMES.AI_EVALUATE,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -193,7 +196,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.resumeQueue.add(
       JOB_NAMES.RESUME_PARSE,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -222,7 +225,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.githubQueue.add(
       JOB_NAMES.GITHUB_ANALYZE,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -251,7 +254,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.datasetQueue.add(
       JOB_NAMES.DATASET_IMPORT,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -280,7 +283,7 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
 
     const job = await this.emailQueue.add(
       JOB_NAMES.EMAIL_SEND,
-      data,
+      { ...data, workspaceId: await requireVerifiedWorkspaceId() },
       mergedOptions
     );
 
@@ -312,7 +315,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.aiEvaluationQueue) {
       return undefined;
     }
-    return this.aiEvaluationQueue.getJob(jobId);
+    const job = await this.aiEvaluationQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**
@@ -325,14 +330,15 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     }
 
     const state = await job.getState();
+    const invalidCompleted = state === 'completed' && !isCurrentEvaluation(job.returnvalue);
     const isFailed = state === 'failed';
 
     return {
       jobId: job.id ?? jobId,
-      state: state as JobStatusResponse['state'],
+      state: invalidCompleted ? 'failed' : state as JobStatusResponse['state'],
       correlationId: job.data?.correlationId,
-      result: state === 'completed' ? job.returnvalue : undefined,
-      error: isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
+      result: state === 'completed' && !invalidCompleted ? job.returnvalue : undefined,
+      error: invalidCompleted ? 'Evaluation incomplete or historical. Run a new evaluation.' : isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
       enqueuedAt: job.timestamp,
       finishedAt: job.finishedOn,
     };
@@ -347,7 +353,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.resumeQueue) {
       return undefined;
     }
-    return this.resumeQueue.getJob(jobId);
+    const job = await this.resumeQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**
@@ -382,7 +390,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.githubQueue) {
       return undefined;
     }
-    return this.githubQueue.getJob(jobId);
+    const job = await this.githubQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**
@@ -395,14 +405,15 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     }
 
     const state = await job.getState();
+    const historical = state === 'completed' && !isCurrentGitHubCollection(job.returnvalue);
     const isFailed = state === 'failed';
 
     return {
       jobId: job.id ?? jobId,
-      state: state as GithubJobStatusResponse['state'],
+      state: historical ? 'unknown' : state as GithubJobStatusResponse['state'],
       correlationId: job.data?.correlationId,
-      result: state === 'completed' ? job.returnvalue : undefined,
-      error: isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
+      result: state === 'completed' && !historical ? job.returnvalue : undefined,
+      error: historical ? 'Historical GitHub collection is unverified.' : isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
       enqueuedAt: job.timestamp,
       finishedAt: job.finishedOn,
     };
@@ -417,7 +428,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.datasetQueue) {
       return undefined;
     }
-    return this.datasetQueue.getJob(jobId);
+    const job = await this.datasetQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**
@@ -452,7 +465,9 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     if (!this.emailQueue) {
       return undefined;
     }
-    return this.emailQueue.getJob(jobId);
+    const job = await this.emailQueue.getJob(jobId);
+    const workspaceId = await requireVerifiedWorkspaceId();
+    return job?.data.workspaceId === workspaceId ? job : undefined;
   }
 
   /**
@@ -465,14 +480,15 @@ export class QueueService implements OnModuleInit, OnApplicationShutdown {
     }
 
     const state = await job.getState();
+    const historical = state === 'completed';
     const isFailed = state === 'failed';
 
     return {
       jobId: job.id ?? jobId,
-      state: state as EmailJobStatusResponse['state'],
+      state: historical ? 'unknown' : state as EmailJobStatusResponse['state'],
       correlationId: job.data?.correlationId,
-      result: state === 'completed' ? job.returnvalue : undefined,
-      error: isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
+      error: historical ? 'Historical email result does not confirm delivery. Reconcile before retrying.'
+        : isFailed ? sanitizeJobErrorMessage(job.failedReason) : undefined,
       enqueuedAt: job.timestamp,
       finishedAt: job.finishedOn,
     };

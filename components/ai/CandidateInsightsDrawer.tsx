@@ -34,12 +34,12 @@ const EVENT_LABELS: Record<string, string> = {
   ai_evaluated: 'AI Evaluated',
   github_analyzed: 'GitHub Analysed',
   jd_matched: 'JD Matched',
-  assessment_sent: 'Assessment Sent',
+  assessment_sent: 'Assessment Attempt Recorded',
   assessment_completed: 'Assessment Completed',
   interview_eligible: 'Interview Eligible',
-  interview_scheduled: 'Interview Scheduled',
+  interview_scheduled: 'Interview Record Created',
   interview_completed: 'Interview Completed',
-  offer_sent: 'Offer Extended',
+  offer_sent: 'Offer Activity Recorded',
   status_changed: 'Status Changed',
 };
 
@@ -69,7 +69,7 @@ export interface CandidateInsightsDrawerProps {
   } | null;
   jobMatchLoading?: boolean;
   githubIntel?: {
-    score: number;
+    score: number | null;
     summary: string;
     languages: string[];
     portfolioVerdict: string;
@@ -492,7 +492,7 @@ export default function CandidateInsightsDrawer({
               <Card className={styles.card}>
                 <div className={styles.scoreHeader}>
                   <div className={styles.scoreValue} style={{ fontSize: '32px', lineHeight: '36px' }}>
-                    {githubIntel.score}
+                    {githubIntel.score ?? 'Unavailable'}
                   </div>
                   <Badge appearance="filled" color="brand">
                     {githubIntel.portfolioVerdict}

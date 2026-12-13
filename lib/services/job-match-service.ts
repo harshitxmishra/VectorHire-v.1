@@ -1,13 +1,10 @@
 import { JobMatchResult } from '@/lib/types';
 import {
   JobMatchRepository,
-  UpsertJobMatchData,
   JobMatchFilters,
   PaginatedJobMatches,
 } from '@/lib/repositories/job-match-repository';
 import { SupabaseJobMatchRepository } from '@/lib/repositories/supabase-job-match-repository';
-
-export type UpsertJobMatchInput = UpsertJobMatchData;
 
 const defaultJobMatchRepository = new SupabaseJobMatchRepository();
 
@@ -30,11 +27,4 @@ export async function getBestMatchPerCandidate(
   repo: JobMatchRepository = defaultJobMatchRepository
 ): Promise<Record<number, number>> {
   return repo.findBestScoresPerCandidate();
-}
-
-export async function upsertJobMatch(
-  input: UpsertJobMatchInput,
-  repo: JobMatchRepository = defaultJobMatchRepository
-): Promise<JobMatchResult> {
-  return repo.upsert(input);
 }

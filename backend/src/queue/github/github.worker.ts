@@ -1,3 +1,6 @@
+import { isWorkspaceId } from '@/lib/workspaces/access';
+import { runWithWorkspace } from '@/lib/workspaces/request-context';
+import { UnrecoverableError } from 'bullmq';
 import {
   Injectable,
   Logger,
@@ -32,7 +35,9 @@ export class GithubWorker implements OnModuleInit, OnApplicationShutdown {
     this.worker = new Worker<GithubJobData, GithubJobResult>(
       QUEUE_NAMES.GITHUB_PROCESSING,
       async (job: Job<GithubJobData, GithubJobResult>) => {
-        return this.processJob(job);
+        const workspaceId = job.data.workspaceId;
+        if (!workspaceId || !isWorkspaceId(workspaceId)) throw new UnrecoverableError('Job has no verified workspace.');
+        return runWithWorkspace(workspaceId, () => this.processJob(job));
       },
       {
         connection: this.redisClient,

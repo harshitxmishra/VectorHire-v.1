@@ -1,0 +1,16 @@
+name: Report a bug
+description: Describe reproducible behavior using synthetic data.
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Synthetic reproduction
+      description: Include commit, OS, runtime and relevant error messages. Use the private reporting process for vulnerabilities and omit tokens, candidate data and provider logs.
+    validations:
+      required: true
